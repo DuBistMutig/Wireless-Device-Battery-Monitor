@@ -1,56 +1,21 @@
 name: Device support request
 description: Ask for a wireless device that BatteryHub does not read yet
-title: "Device: <name>"
+title: "Device support request"
 labels: ["device-request"]
 body:
   - type: markdown
     attributes:
       value: |
-        In the app: tray menu -> "No battery info" -> click the device -> "Copy device info".
-        Paste the copied text into the fields below. The form is parsed automatically.
-  - type: input
-    id: device
-    attributes:
-      label: Device
-      description: Name shown in the app, or the product name on the box.
-      placeholder: "MCHOSE L7 Ultra+"
-    validations:
-      required: true
-  - type: dropdown
-    id: kind
-    attributes:
-      label: Type
-      options:
-        - mouse
-        - keyboard
-        - headset
-        - earbuds
-        - controller
-        - other
-    validations:
-      required: true
-  - type: input
-    id: ids
-    attributes:
-      label: VID:PID
-      description: Copied as "IDs 3554:F5F7".
-      placeholder: "3554:F5F7"
-    validations:
-      required: true
+        **One click, one paste.**
+        1. In the app: tray menu -> "No battery info" -> click your device. The info is copied and this page opens.
+        2. Click the box below and press **Ctrl+V**.
+        3. Press **Submit new issue**.
   - type: textarea
-    id: layout
+    id: info
     attributes:
-      label: HID layout
-      description: The "HID:" part of the copied text.
-      placeholder: "if1 FF02:0002 17/17/0, if1 000C:0001 3/0/0"
+      label: Device info
+      description: Paste here with Ctrl+V. Do not type anything by hand.
+      placeholder: "Device: ...\nType: ...\nIDs 0000:0000\nHID: ..."
       render: text
     validations:
       required: true
-  - type: textarea
-    id: notes
-    attributes:
-      label: Notes
-      description: Anything else, for example whether the vendor app shows a level.
-      render: text
-    validations:
-      required: false
