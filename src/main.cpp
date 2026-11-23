@@ -1660,7 +1660,7 @@ HMENU BuildMenu(MenuIcons& icons, MenuContext& ctx) {
         for (size_t index = 0; index < g_unsupported.size(); index++)
             AppendMenuW(un, MF_STRING, ID_UNSUPPORTED_FIRST + (UINT)index, g_unsupported[index].name.c_str());
         AppendMenuW(un, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(un, MF_STRING | MF_GRAYED, 0, T(L"Click a device to copy its info for a GitHub request"));
+        AppendMenuW(un, MF_STRING | MF_GRAYED, 0, T(L"Click a device to copy its info and open the request form"));
         AppendMenuW(un, MF_STRING, ID_REPORT, T(L"Request support for a device..."));
         std::wstring title = TF(L"No battery info ({count})", { { L"count", std::to_wstring(g_unsupported.size()) } });
         AppendMenuW(m, MF_POPUP, (UINT_PTR)un, title.c_str());
@@ -2004,6 +2004,9 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
             }
             if (cmd >= ID_UNSUPPORTED_FIRST && cmd < ID_UNSUPPORTED_FIRST + g_unsupported.size()) {
                 CopyText(UnsupportedReport(g_unsupported[cmd - ID_UNSUPPORTED_FIRST]));
+                // One click, one paste: the issue form opens with the info already in the clipboard.
+                ShellExecuteW(nullptr, L"open", L"https://github.com/DuBistMutig/wireless-battery/issues/new?template=device-request.yml",
+                              nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd >= ID_LIMIT_FIRST && cmd < ID_LIMIT_FIRST + (UINT)alerts::kChargeLimitCount) {
                 SetChargeLimit(alerts::kChargeLimits[cmd - ID_LIMIT_FIRST]);
             } else if (cmd >= ID_DEFAULT_ALERT_FIRST && cmd < ID_DEFAULT_ALERT_FIRST + (UINT)alerts::kThresholdCount) {
