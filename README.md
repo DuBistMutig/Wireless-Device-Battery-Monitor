@@ -94,9 +94,19 @@ Turn off **Record battery history** in the menu to stop saving readings; what wa
 
 **Device dashboard...** (main menu, or **View in dashboard...** in a device's submenu) opens a window with all devices: an overview with each device's level and drain rate, a details tab (drain rate, full-charge runtime, battery health where the hardware reports its design capacity, each earbud and the case on their own, a 7-day trend and recent charging sessions), a side-by-side comparison of drain rates, and the charging-session history. Charging sessions are recorded locally while **Record battery history** is on.
 
-## Mute hotkeys
+## Microphone and headset mute
 
-**Mute hotkeys** in the menu turns on two global shortcuts (both off by default): **Ctrl+Alt+Shift+M** mutes or unmutes the default microphone, and **Ctrl+Alt+Shift+D** mutes or unmutes the default playback device (deafen the headset). They work in any app and set both the default and the default communications device, so voice chat apps follow. A quiet notification shows the new state. Ctrl+Alt+Shift is used because Ctrl+Alt is AltGr on many keyboard layouts and shortcuts such as Ctrl+K belong to apps; if another app already owns a combination, BatteryHub says so instead of taking it. The choice is saved in `Software\WirelessBattery` (`MicMuteHotkey`, `DeafenHotkey`).
+**Microphone and headset mute** in the menu turns on two global shortcuts (both off by default): **Ctrl+Alt+Shift+M** mutes or unmutes the default microphone, and **Ctrl+Alt+Shift+D** mutes or unmutes the default playback device (deafen the headset). They work in any app and set both the default and the default communications device, so voice chat apps follow. A quiet notification shows the new state. Ctrl+Alt+Shift is used because Ctrl+Alt is AltGr on many keyboard layouts and shortcuts such as Ctrl+K belong to apps; if another app already owns a combination, BatteryHub says so instead of taking it.
+
+**Keyboard shortcuts...** (same submenu) opens a window to change the keys and add more shortcuts:
+
+- **Change the keys:** select a shortcut, click the *Keys* box, press the new combination and click *Save to the selected one*. Tick or untick a shortcut to turn it on or off. A combination needs Ctrl or Alt, so normal typing is never taken.
+- **Shortcuts for one device:** choose *Mute a device* to mute or unmute a particular microphone or speaker/headset (not just the Windows default), or *Make a device the default* to switch Windows' default playback or recording device to it, e.g. one shortcut for the headset and one for the speakers. A device that is unplugged keeps its shortcut and works again when it comes back.
+- **Is it already used?** While you press keys, the line next to the box says whether they are free, whether Windows or a running app already holds them, or whether Windows or a common app (Discord, Teams, Zoom, browsers, Xbox Game Bar, NVIDIA and AMD overlays, Steam, PowerToys) uses them. The search box below lists those shortcuts: type keys (`Ctrl+Alt+M`, or just `Win+Shift` for every shortcut with those keys) or words (`screenshot`, `discord`). The Windows entries come from Microsoft's [Keyboard shortcuts in Windows](https://support.microsoft.com/en-us/windows/keyboard-shortcuts-in-windows-dcc61a57-8ff0-cffe-9796-cb9706c75eec) page; the descriptions are in English.
+
+Shortcuts are saved in `Software\WirelessBattery` (`Hotkeys`). Earlier `MicMuteHotkey` / `DeafenHotkey` choices carry over.
+
+**Show the microphone state in the tray** (same submenu, off by default, `MicTrayIcon`) adds a microphone icon to the notification area, in both display modes: a microphone with a green bar while it is on, crossed out in red while it is muted, dimmed when there is no microphone. Click it to mute or unmute; right-click opens the menu. It follows every change to the Windows mute setting, whoever makes it (the hotkey, Windows sound settings, a headset that mutes through Windows), and switches along when the default microphone changes. Apps that only mute themselves, such as Discord's own mute button, don't change it. Windows 11 may put a new icon in the hidden-icons overflow at first; drag it to the taskbar to keep it in view.
 
 ## Supported devices
 

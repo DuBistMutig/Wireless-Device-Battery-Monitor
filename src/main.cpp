@@ -45,6 +45,8 @@
 #include "update_win.h"
 #include "update_apply.h"
 #include "audio_mute.h"
+#include "hotkey_model.h"
+#include "shortcuts_dialog.h"
 
 namespace {
 
@@ -52,6 +54,7 @@ constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
+constexpr UINT WM_MIC_STATE = WM_APP + 5;     // default microphone muted/unmuted; wParam 1: the device changed
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
@@ -65,18 +68,20 @@ constexpr DWORD POLL_SECONDS[] = { 30, 60, 120, 300, 600, 900, 1800, 3600 };
 constexpr int LOW_BATTERY = 15;
 constexpr UINT PLACEHOLDER_ID = 1;
 constexpr UINT ALERT_ICON_ID = 2;
-// Global mute hotkeys (RegisterHotKey ids). Ctrl+Alt+Shift rather than Ctrl+Alt: Ctrl+Alt is AltGr on many
-// keyboard layouts (German AltGr+M types µ, Hungarian AltGr+D types Đ), and Ctrl+K and friends belong to apps.
-constexpr int HOTKEY_MIC = 1;
-constexpr int HOTKEY_DEAFEN = 2;
-constexpr UINT HOTKEY_MODS = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
+// Keyboard shortcuts: RegisterHotKey id = index in g_bindings + 1. The default mute shortcuts use
+// Ctrl+Alt+Shift rather than Ctrl+Alt: Ctrl+Alt is AltGr on many keyboard layouts (German AltGr+M types the
+// micro sign, Hungarian AltGr+D a D with stroke), and Ctrl+K and friends belong to apps.
+constexpr int MAX_HOTKEYS = 64;
+static_assert(hotkeys::kAlt == MOD_ALT && hotkeys::kCtrl == MOD_CONTROL && hotkeys::kShift == MOD_SHIFT && hotkeys::kWin == MOD_WIN,
+              "hotkey_model.h modifier bits match RegisterHotKey");
+constexpr UINT MIC_ICON_ID = 3;  // tray icon showing whether the default microphone is muted
 
 enum MenuId : UINT {
     ID_REFRESH = 100, ID_AUTOSTART, ID_HIDE_LAST_KNOWN, ID_WIDGET_BACKGROUND, ID_EXIT, ID_MODE_WIDGET, ID_MODE_TRAY, ID_SUPPORT, ID_REPORT,
     ID_BRAND_COLORS, ID_STACKED, ID_SHOW_DISCONNECTED, ID_RECORD_HISTORY, ID_DIM_SLEEPING,
     ID_TRAY_WHEN_EMPTY, ID_MAKE_ROOM, ID_FAR_LEFT, ID_PERCENT_SIGN, ID_RING_STYLE, ID_BEFORE_APPS, ID_CONNECTION_ICONS, ID_KEEP_MOUSE_LAST_KNOWN, ID_SHORT_RUNTIME_ALERT, ID_HOVER_CARD, ID_HOVER_CHART, ID_TRAY_DEVICE_ICONS, ID_ANIMATE_CHARGING, ID_TRACK_SINCE, ID_TRACK_AWAKE, ID_TRACK_EMPTY, ID_RUNTIME_WIDGET, ID_MODE_MYFINDER, ID_CHARGED_ALERT, ID_TIERED_ALERTS, ID_DASHBOARD,
     ID_PLACE_AUTO, ID_PLACE_TOP, ID_PLACE_TRAY, ID_PLACE_BOTTOM,  // "Position on a vertical taskbar"
-    ID_HOTKEY_MIC, ID_HOTKEY_DEAFEN,  // "Mute hotkeys"
+    ID_HOTKEY_MIC, ID_HOTKEY_DEAFEN, ID_MIC_ICON, ID_SHORTCUTS,  // "Microphone and headset mute"
     ID_POSITION_FIRST = 700,  // "Position on the taskbar": ID_POSITION_FIRST + 0..5, then the custom value
     ID_POLL_FIRST = 500,  // "Check battery every": ID_POLL_FIRST + 0..7
     ID_LIMIT_OFF = 600, ID_LIMIT_FIRST,  // "Notify when charged to": off, then alerts::kChargeLimits
@@ -121,8 +126,11 @@ bool g_recordHistory = true;  // save readings for "Battery history..." (menu op
 int g_chargeLimit = 0;        // "Notify when charged to" 80/85/90%, 0 = off (the default)
 bool g_chargedAlert = true;   // "fully charged" notification (PR #3946, menu option)
 bool g_tieredAlerts = true;   // extra low-battery warnings at 10% and 5% (PR #3946, menu option)
-bool g_micHotkey = false;     // Ctrl+Alt+Shift+M mutes the default microphone ("Mute hotkeys" menu, off by default)
-bool g_deafenHotkey = false;  // Ctrl+Alt+Shift+D mutes the default playback device (deafen)
+std::vector<hotkeys::Binding> g_bindings;  // keyboard shortcuts (registry "Hotkeys"); both mute ones off by default
+int g_registeredHotkeys = 0;                // hotkey ids 1..this may be registered
+bool g_micIcon = false;       // tray icon with the default microphone's state, click to mute (menu option, off by default)
+bool g_micIconAdded = false;
+HICON g_micIconHandle = nullptr;
 bool g_shortRuntimeAlert = true;  // "charge today" notification when the time-to-empty is under 12 h (menu option)
 bool g_hoverCard = true;       // card when the mouse rests on a device (off: plain tooltip)
 bool g_hoverChart = true;      // 24-hour chart in that card
@@ -866,38 +874,167 @@ void ShowAppNotice(const std::wstring& title, const std::wstring& message) {
     if (g_alertIconAdded) SetTimer(g_hwnd, TIMER_ALERT_ICON, 60 * 1000, nullptr);
 }
 
-std::wstring HotkeyName(int id) { return id == HOTKEY_MIC ? L"Ctrl+Alt+Shift+M" : L"Ctrl+Alt+Shift+D"; }
-
-// Registers or drops one mute hotkey on the tray window. Returns false (and says so) when another app
-// already owns the key combination; the menu choice is kept, so it is tried again at the next start.
-bool ApplyMuteHotkey(int id, bool on) {
-    UnregisterHotKey(g_hwnd, id);
-    if (!on) return true;
-    if (RegisterHotKey(g_hwnd, id, HOTKEY_MODS | MOD_NOREPEAT, id == HOTKEY_MIC ? 'M' : 'D')) return true;
-    ShowAppNotice(T(L"Hotkey not available"),
-                  TF(L"{keys} is already used by another app, so BatteryHub can't use it.", { { L"keys", HotkeyName(id) } }));
-    return false;
+// The saved shortcuts. Before any were saved, the two mute shortcuts, keeping the earlier on/off settings.
+void LoadBindings() {
+    g_bindings.clear();
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Hotkeys", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS) {
+        g_bindings = hotkeys::DefaultBindings(LoadBoolSetting(L"MicMuteHotkey", false), LoadBoolSetting(L"DeafenHotkey", false));
+        return;
+    }
+    std::vector<wchar_t> buf(size / sizeof(wchar_t) + 2, 0);
+    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Hotkeys", RRF_RT_REG_MULTI_SZ, nullptr, buf.data(), &size) != ERROR_SUCCESS) return;
+    for (const wchar_t* p = buf.data(); *p && (int)g_bindings.size() < MAX_HOTKEYS; p += wcslen(p) + 1) {
+        hotkeys::Binding b;
+        if (hotkeys::FromLine(p, b)) g_bindings.push_back(b);
+    }
 }
 
-void SetMuteHotkey(int id, bool on) {
-    bool& flag = id == HOTKEY_MIC ? g_micHotkey : g_deafenHotkey;
-    flag = on;
-    SaveBoolSetting(id == HOTKEY_MIC ? L"MicMuteHotkey" : L"DeafenHotkey", on);
-    if (ApplyMuteHotkey(id, on) && on)
-        ShowAppNotice(T(L"Mute hotkeys"),
-                      TF(id == HOTKEY_MIC ? L"Press {keys} to mute or unmute the microphone."
-                                          : L"Press {keys} to mute or unmute the headset sound.",
-                         { { L"keys", HotkeyName(id) } }));
+void SaveBindings() {
+    std::wstring multi;
+    for (auto& b : g_bindings) {
+        multi += hotkeys::ToLine(b);
+        multi.push_back(L'\0');
+    }
+    if (multi.empty()) multi.push_back(L'\0');
+    multi.push_back(L'\0');
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"Hotkeys", REG_MULTI_SZ, multi.data(), (DWORD)(multi.size() * sizeof(wchar_t)));
 }
 
-void OnMuteHotkey(int id) {
-    bool mic = id == HOTKEY_MIC;
-    int state = audio_mute::Toggle(mic ? audio_mute::Flow::Capture : audio_mute::Flow::Render);
-    if (state < 0) ShowAppNotice(T(L"Mute hotkeys"), mic ? T(L"No microphone found") : T(L"No playback device found"));
-    else {
-        std::wstring title = mic ? (state ? T(L"Microphone muted") : T(L"Microphone on"))
-                                 : (state ? T(L"Headset muted") : T(L"Headset sound on"));
-        ShowAppNotice(title, TF(state ? L"Press {keys} to unmute." : L"Press {keys} to mute.", { { L"keys", HotkeyName(id) } }));
+void DropHotkeys() {
+    for (int id = 1; id <= g_registeredHotkeys; id++) UnregisterHotKey(g_hwnd, id);
+    g_registeredHotkeys = 0;
+}
+
+// Registers every shortcut that is on and returns the ones another app or Windows already holds; with
+// `announce` it also says so in a notice. The choices are kept, so they are tried again at the next start.
+std::vector<size_t> ApplyHotkeys(bool announce) {
+    DropHotkeys();
+    std::vector<size_t> taken;
+    std::wstring keys;
+    for (size_t i = 0; i < g_bindings.size() && (int)i < MAX_HOTKEYS; i++) {
+        const auto& b = g_bindings[i];
+        if (!b.enabled || RegisterHotKey(g_hwnd, (int)i + 1, b.combo.mods | MOD_NOREPEAT, b.combo.vk)) continue;
+        taken.push_back(i);
+        keys += (keys.empty() ? L"" : L", ") + hotkeys::ComboText(b.combo);
+    }
+    g_registeredHotkeys = std::min((int)g_bindings.size(), MAX_HOTKEYS);
+    if (announce && !taken.empty())
+        ShowAppNotice(T(L"Hotkey not available"),
+                      TF(L"{keys} is already used by another app, so BatteryHub can't use it.", { { L"keys", keys } }));
+    return taken;
+}
+
+int FirstBinding(hotkeys::Action a) {
+    for (size_t i = 0; i < g_bindings.size(); i++)
+        if (g_bindings[i].action == a) return (int)i;
+    return -1;
+}
+
+std::wstring ShortcutKeys(hotkeys::Action a) {
+    int i = FirstBinding(a);
+    return hotkeys::ComboText(i >= 0 ? g_bindings[i].combo : hotkeys::DefaultCombo(a));
+}
+
+// The tray menu's ticks for the two mute shortcuts: turns the first one of that kind on or off, adding it
+// with the default keys if it was removed in the "Keyboard shortcuts" window.
+void ToggleMuteShortcut(hotkeys::Action a) {
+    int i = FirstBinding(a);
+    if (i < 0) {
+        hotkeys::Binding b;
+        b.action = a;
+        b.combo = hotkeys::DefaultCombo(a);
+        b.enabled = false;
+        g_bindings.push_back(b);
+        i = (int)g_bindings.size() - 1;
+    }
+    g_bindings[i].enabled = !g_bindings[i].enabled;
+    SaveBindings();
+    auto taken = ApplyHotkeys(false);
+    if (!g_bindings[i].enabled) return;
+    std::wstring keys = hotkeys::ComboText(g_bindings[i].combo);
+    if (std::find(taken.begin(), taken.end(), (size_t)i) != taken.end())
+        ShowAppNotice(T(L"Hotkey not available"),
+                      TF(L"{keys} is already used by another app, so BatteryHub can't use it.", { { L"keys", keys } }));
+    else
+        ShowAppNotice(T(L"Mute hotkeys"), TF(a == hotkeys::Action::MicMute ? L"Press {keys} to mute or unmute the microphone."
+                                                                            : L"Press {keys} to mute or unmute the headset sound.",
+                                             { { L"keys", keys } }));
+}
+
+void OpenShortcuts() {
+    static bool open = false;
+    if (open) return;
+    open = true;
+    DropHotkeys();  // so pressing the current keys reaches the key box
+    std::vector<hotkeys::Binding> edit = g_bindings;
+    if (shortcuts_dialog::Show(g_hwnd, edit)) {
+        g_bindings = edit;
+        SaveBindings();
+    }
+    ApplyHotkeys(true);
+    open = false;
+}
+
+// Shows, updates or removes the microphone tray icon: the microphone glyph with a green bar while it is on,
+// crossed out and red while muted, dimmed when there is no microphone. Works in both display modes.
+void UpdateMicIcon() {
+    if (!g_micIcon) {
+        if (g_micIconAdded) { TrayDelete(MIC_ICON_ID); g_micIconAdded = false; }
+        if (g_micIconHandle) { DestroyIcon(g_micIconHandle); g_micIconHandle = nullptr; }
+        return;
+    }
+    int state = audio_mute::GetMute(audio_mute::Flow::Capture);
+    const Rgb red{ 232, 32, 48 }, green{ 30, 190, 90 };
+    const std::wstring mic(1, (wchar_t)0xE720), micOff(1, (wchar_t)0xEC54);  // Microphone, MicOff
+    HICON icon = state > 0 ? RenderIcon(micOff, 100, red, red, false, true)
+               : state == 0 ? RenderIcon(mic, 100, Foreground(), green, false, true)
+                            : RenderIcon(mic, -1, Foreground(), Foreground(), true, true);
+    std::wstring tip = state > 0    ? T(L"Microphone muted (click to unmute)")
+                     : state == 0 ? T(L"Microphone on (click to mute)")
+                                  : T(L"No microphone found");
+    g_micIconAdded = TrayShow(g_micIconAdded, MIC_ICON_ID, icon, tip);
+    if (g_micIconHandle) DestroyIcon(g_micIconHandle);
+    g_micIconHandle = icon;
+}
+
+void SetMicIcon(bool on) {
+    g_micIcon = on;
+    SaveBoolSetting(L"MicTrayIcon", on);
+    if (on) audio_mute::Watch(g_hwnd, WM_MIC_STATE);
+    else audio_mute::Unwatch();
+    UpdateMicIcon();
+}
+
+void OnHotkey(int id) {
+    if (id < 1 || id > (int)g_bindings.size()) return;
+    const hotkeys::Binding b = g_bindings[id - 1];
+    const std::wstring keys = hotkeys::ComboText(b.combo);
+    auto again = [&](int muted) { return TF(muted ? L"Press {keys} to unmute." : L"Press {keys} to mute.", { { L"keys", keys } }); };
+    switch (b.action) {
+        case hotkeys::Action::MicMute:
+        case hotkeys::Action::Deafen: {
+            bool mic = b.action == hotkeys::Action::MicMute;
+            int state = audio_mute::Toggle(mic ? audio_mute::Flow::Capture : audio_mute::Flow::Render);
+            if (state < 0) ShowAppNotice(T(L"Mute hotkeys"), mic ? T(L"No microphone found") : T(L"No playback device found"));
+            else ShowAppNotice(mic ? (state ? T(L"Microphone muted") : T(L"Microphone on")) : (state ? T(L"Headset muted") : T(L"Headset sound on")),
+                               again(state));
+            break;
+        }
+        case hotkeys::Action::MuteDevice: {
+            std::wstring name = audio_mute::DeviceName(b.deviceId);
+            int state = audio_mute::ToggleDevice(b.deviceId);
+            if (state < 0) ShowAppNotice(T(L"Device not connected"), b.deviceName);
+            else ShowAppNotice(state ? T(L"Device muted") : T(L"Device on"), name + L"\n" + again(state));
+            break;
+        }
+        case hotkeys::Action::DefaultDevice: {
+            std::wstring name = audio_mute::DeviceName(b.deviceId);
+            if (name.empty()) ShowAppNotice(T(L"Device not connected"), b.deviceName);
+            else if (audio_mute::SetDefault(b.deviceId)) ShowAppNotice(T(L"Default device changed"), TF(L"{device} is now the default.", { { L"device", name } }));
+            else ShowAppNotice(T(L"Default device not changed"), name);
+            break;
+        }
     }
 }
 
@@ -1308,6 +1445,7 @@ void RedrawAll() {
     }
     for (auto& [k, e] : g_entries) { e.iconSig.clear(); ApplyEntry(e); }
     UpdatePlaceholder();
+    UpdateMicIcon();  // follows the taskbar theme and the language
 }
 
 void SetLanguage(const std::wstring& code) {
@@ -1718,11 +1856,15 @@ void ShowMenu() {
     }
     {
         HMENU sub = CreatePopupMenu();
-        AppendMenuW(sub, MF_STRING | (g_micHotkey ? MF_CHECKED : 0), ID_HOTKEY_MIC,
-                    TF(L"Mute or unmute the microphone ({keys})", { { L"keys", HotkeyName(HOTKEY_MIC) } }).c_str());
-        AppendMenuW(sub, MF_STRING | (g_deafenHotkey ? MF_CHECKED : 0), ID_HOTKEY_DEAFEN,
-                    TF(L"Mute or unmute the headset sound ({keys})", { { L"keys", HotkeyName(HOTKEY_DEAFEN) } }).c_str());
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Mute hotkeys"));
+        int mic = FirstBinding(hotkeys::Action::MicMute), deafen = FirstBinding(hotkeys::Action::Deafen);
+        AppendMenuW(sub, MF_STRING | (mic >= 0 && g_bindings[mic].enabled ? MF_CHECKED : 0), ID_HOTKEY_MIC,
+                    TF(L"Mute or unmute the microphone ({keys})", { { L"keys", ShortcutKeys(hotkeys::Action::MicMute) } }).c_str());
+        AppendMenuW(sub, MF_STRING | (deafen >= 0 && g_bindings[deafen].enabled ? MF_CHECKED : 0), ID_HOTKEY_DEAFEN,
+                    TF(L"Mute or unmute the headset sound ({keys})", { { L"keys", ShortcutKeys(hotkeys::Action::Deafen) } }).c_str());
+        AppendMenuW(sub, MF_STRING, ID_SHORTCUTS, T(L"Keyboard shortcuts..."));
+        AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sub, MF_STRING | (g_micIcon ? MF_CHECKED : 0), ID_MIC_ICON, T(L"Show the microphone state in the tray"));
+        AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Microphone and headset mute"));
         icons.SetLast(m, 0xE720);  // Microphone
     }
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
@@ -1781,8 +1923,10 @@ void ShowMenu() {
             }
             break;
         case ID_CHARGED_ALERT: g_chargedAlert = !g_chargedAlert; SaveBoolSetting(L"ChargedAlert", g_chargedAlert); break;
-        case ID_HOTKEY_MIC: SetMuteHotkey(HOTKEY_MIC, !g_micHotkey); break;
-        case ID_HOTKEY_DEAFEN: SetMuteHotkey(HOTKEY_DEAFEN, !g_deafenHotkey); break;
+        case ID_HOTKEY_MIC: ToggleMuteShortcut(hotkeys::Action::MicMute); break;
+        case ID_HOTKEY_DEAFEN: ToggleMuteShortcut(hotkeys::Action::Deafen); break;
+        case ID_SHORTCUTS: OpenShortcuts(); break;
+        case ID_MIC_ICON: SetMicIcon(!g_micIcon); break;
         case ID_TIERED_ALERTS: g_tieredAlerts = !g_tieredAlerts; SaveBoolSetting(L"TieredAlerts", g_tieredAlerts); break;
         case ID_SHORT_RUNTIME_ALERT: g_shortRuntimeAlert = !g_shortRuntimeAlert; SaveBoolSetting(L"ShortRuntimeAlert", g_shortRuntimeAlert); break;
         case ID_HOVER_CARD:
@@ -2092,6 +2236,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         KillTimer(g_hwnd, TIMER_ALERT_ICON);
         ReAddAll();
         Reconcile();
+        g_micIconAdded = false;
+        UpdateMicIcon();
         return 0;
     }
     switch (msg) {
@@ -2102,6 +2248,11 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TRAY:
+            if (HIWORD(lp) == MIC_ICON_ID && (LOWORD(lp) == NIN_SELECT || LOWORD(lp) == NIN_KEYSELECT)) {
+                audio_mute::Toggle(audio_mute::Flow::Capture);  // the icon follows through WM_MIC_STATE
+                UpdateMicIcon();
+                return 0;
+            }
             switch (LOWORD(lp)) {
                 case WM_CONTEXTMENU:
                 case NIN_SELECT:
@@ -2167,8 +2318,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return TRUE;
+        case WM_MIC_STATE:
+            if (wp) audio_mute::Rebind();
+            UpdateMicIcon();
+            return 0;
         case WM_HOTKEY:
-            if (wp == HOTKEY_MIC || wp == HOTKEY_DEAFEN) OnMuteHotkey((int)wp);
+            OnHotkey((int)wp);
             return 0;
         case WM_DEVICE_EVENT:
             RefreshSoon((UINT)lp);
@@ -2194,8 +2349,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
-            UnregisterHotKey(h, HOTKEY_MIC);
-            UnregisterHotKey(h, HOTKEY_DEAFEN);
+            DropHotkeys();
+            audio_mute::Unwatch();
+            if (g_micIconAdded) { TrayDelete(MIC_ICON_ID); g_micIconAdded = false; }
             updates::Shutdown();
             KillTimer(h, TIMER_DEBOUNCE);
             KillTimer(h, TIMER_RESUME);
@@ -2529,10 +2685,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     battery_intelligence::Initialize(g_demo);
     Reconcile();
     UpdatePlaceholder();  // something to click on until the first poll finishes
-    g_micHotkey = LoadBoolSetting(L"MicMuteHotkey", false);
-    g_deafenHotkey = LoadBoolSetting(L"DeafenHotkey", false);
-    if (g_micHotkey) ApplyMuteHotkey(HOTKEY_MIC, true);
-    if (g_deafenHotkey) ApplyMuteHotkey(HOTKEY_DEAFEN, true);
+    LoadBindings();
+    ApplyHotkeys(true);
+    if (LoadBoolSetting(L"MicTrayIcon", false)) SetMicIcon(true);
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (!g_demo) {

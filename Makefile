@@ -186,6 +186,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/gamesir_ble_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/fastpair_stream_test.cpp -o build/fastpair_stream_test.exe
 	./build/fastpair_stream_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/hotkey_model_test.cpp -o build/hotkey_model_test.exe
+	./build/hotkey_model_test.exe
 
 test-update-core:
 	@mkdir -p build
