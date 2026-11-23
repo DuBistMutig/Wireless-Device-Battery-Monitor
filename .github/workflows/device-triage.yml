@@ -1,0 +1,81 @@
+name: Device request triage
+
+# Classifies device-request issues: already supported, auto-detected by a family, or needs a capture.
+# Groups every issue for the same VID:PID with a device:<vid>-<pid> label and lists the open pull
+# requests that mention it, so one page shows which PR closes which issues.
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  triage:
+    if: contains(github.event.issue.body, ':') || contains(github.event.issue.title, 'Device')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Classify the issue
+        id: classify
+        env:
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          event = json.load(open(os.environ["EVENT_PATH"]))
+          body = event["issue"].get("body") or ""
+          pathlib.Path("issue-body.txt").write_text(body)
+          PY
+          python3 scripts/triage_device.py --body-file issue-body.txt > triage.json
+          python3 - <<'PY'
+          import json, os
+          result = json.load(open("triage.json"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key in ("classification", "device_key", "comment"):
+                  out.write(f"{key}<<END\n{result.get(key, '')}\nEND\n")
+              out.write("labels<<END\n" + "\n".join(result.get("labels", [])) + "\nEND\n")
+          PY
+
+      - name: Apply labels
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABELS: ${{ steps.classify.outputs.labels }}
+        run: |
+          while IFS= read -r label; do
+            [ -z "$label" ] && continue
+            gh label create "$label" --color ededed --force >/dev/null 2>&1 || true
+            gh issue edit "$ISSUE" --add-label "$label" >/dev/null
+          done <<< "$LABELS"
+
+      - name: Group with the other issues and pull requests for this device
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+          KEY: ${{ steps.classify.outputs.device_key }}
+          COMMENT: ${{ steps.classify.outputs.comment }}
+        run: |
+          label="device:$(echo "$KEY" | tr ':' '-' | tr 'A-F' 'a-f')"
+          others=$(gh issue list --repo "$REPO" --state all --label "$label" --json number,title,state \
+            --jq "[.[] | select(.number != ($ISSUE | tonumber)) | \"- #\(.number) \(.title) (\(.state))\"] | join(\"\\n\")")
+          prs=$(gh pr list --repo "$REPO" --state open --search "$KEY in:body" --json number,title \
+            --jq "[.[] | \"- #\(.number) \(.title)\"] | join(\"\\n\")")
+          {
+            echo "$COMMENT"
+            if [ -n "$others" ]; then
+              echo
+              echo "Other issues for \`$KEY\`:"
+              echo "$others"
+            fi
+            if [ -n "$prs" ]; then
+              echo
+              echo "Open pull requests that mention \`$KEY\`:"
+              echo "$prs"
+            fi
+          } > comment.md
+          gh issue comment "$ISSUE" --repo "$REPO" --body-file comment.md
