@@ -94,6 +94,10 @@ Turn off **Record battery history** in the menu to stop saving readings; what wa
 
 **Device dashboard...** (main menu, or **View in dashboard...** in a device's submenu) opens a window with all devices: an overview with each device's level and drain rate, a details tab (drain rate, full-charge runtime, battery health where the hardware reports its design capacity, each earbud and the case on their own, a 7-day trend and recent charging sessions), a side-by-side comparison of drain rates, and the charging-session history. Charging sessions are recorded locally while **Record battery history** is on.
 
+## Mute hotkeys
+
+**Mute hotkeys** in the menu turns on two global shortcuts (both off by default): **Ctrl+Alt+Shift+M** mutes or unmutes the default microphone, and **Ctrl+Alt+Shift+D** mutes or unmutes the default playback device (deafen the headset). They work in any app and set both the default and the default communications device, so voice chat apps follow. A quiet notification shows the new state. Ctrl+Alt+Shift is used because Ctrl+Alt is AltGr on many keyboard layouts and shortcuts such as Ctrl+K belong to apps; if another app already owns a combination, BatteryHub says so instead of taking it. The choice is saved in `Software\WirelessBattery` (`MicMuteHotkey`, `DeafenHotkey`).
+
 ## Supported devices
 
 Match your model, receiver VID:PID, connection mode and any firmware requirements to the table; `BatteryHub.exe --dump` shows the IDs. A brand name alone does not confirm support for every model. Hardware-test labels apply only to the stated devices and behaviors.

@@ -320,3 +320,20 @@ Recent session: {runtime} =
 Historical average: {runtime} =
 Battery health unavailable =
 ~{days} days =
+
+# Mute hotkeys
+Mute hotkeys = 
+Mute or unmute the microphone ({keys}) = 
+Mute or unmute the headset sound ({keys}) = 
+Hotkey not available = 
+{keys} is already used by another app, so BatteryHub can't use it. = 
+Press {keys} to mute or unmute the microphone. = 
+Press {keys} to mute or unmute the headset sound. = 
+No microphone found = 
+No playback device found = 
+Microphone muted = 
+Microphone on = 
+Headset muted = 
+Headset sound on = 
+Press {keys} to unmute. = 
+Press {keys} to mute. = 

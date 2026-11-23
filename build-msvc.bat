@@ -1,6 +1,6 @@
 @echo off
 rem Builds BatteryHub.exe with Microsoft Visual C++ (PR #632). Same sources and libraries as build.bat.
-rem Run it from any prompt: it finds Visual Studio (2019 or newer, "Desktop development with C++") itself.
+rem Run it from any prompt: it finds Visual Studio or the Build Tools (2019 or newer, C++ x64 tools) itself.
 rem Usage: build-msvc.bat [version] [channel]
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -9,7 +9,7 @@ where cl.exe >nul 2>&1
 if %ERRORLEVEL% equ 0 goto COMPILE
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (
-    for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
+    for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_DIR=%%i"
 )
 if defined VS_DIR if exist "!VS_DIR!\VC\Auxiliary\Build\vcvarsall.bat" (
     call "!VS_DIR!\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul || exit /b 1

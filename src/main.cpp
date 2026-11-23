@@ -44,6 +44,7 @@
 #include "widget.h"
 #include "update_win.h"
 #include "update_apply.h"
+#include "audio_mute.h"
 
 namespace {
 
@@ -64,12 +65,18 @@ constexpr DWORD POLL_SECONDS[] = { 30, 60, 120, 300, 600, 900, 1800, 3600 };
 constexpr int LOW_BATTERY = 15;
 constexpr UINT PLACEHOLDER_ID = 1;
 constexpr UINT ALERT_ICON_ID = 2;
+// Global mute hotkeys (RegisterHotKey ids). Ctrl+Alt+Shift rather than Ctrl+Alt: Ctrl+Alt is AltGr on many
+// keyboard layouts (German AltGr+M types µ, Hungarian AltGr+D types Đ), and Ctrl+K and friends belong to apps.
+constexpr int HOTKEY_MIC = 1;
+constexpr int HOTKEY_DEAFEN = 2;
+constexpr UINT HOTKEY_MODS = MOD_CONTROL | MOD_ALT | MOD_SHIFT;
 
 enum MenuId : UINT {
     ID_REFRESH = 100, ID_AUTOSTART, ID_HIDE_LAST_KNOWN, ID_WIDGET_BACKGROUND, ID_EXIT, ID_MODE_WIDGET, ID_MODE_TRAY, ID_SUPPORT, ID_REPORT,
     ID_BRAND_COLORS, ID_STACKED, ID_SHOW_DISCONNECTED, ID_RECORD_HISTORY, ID_DIM_SLEEPING,
     ID_TRAY_WHEN_EMPTY, ID_MAKE_ROOM, ID_FAR_LEFT, ID_PERCENT_SIGN, ID_RING_STYLE, ID_BEFORE_APPS, ID_CONNECTION_ICONS, ID_KEEP_MOUSE_LAST_KNOWN, ID_SHORT_RUNTIME_ALERT, ID_HOVER_CARD, ID_HOVER_CHART, ID_TRAY_DEVICE_ICONS, ID_ANIMATE_CHARGING, ID_TRACK_SINCE, ID_TRACK_AWAKE, ID_TRACK_EMPTY, ID_RUNTIME_WIDGET, ID_MODE_MYFINDER, ID_CHARGED_ALERT, ID_TIERED_ALERTS, ID_DASHBOARD,
     ID_PLACE_AUTO, ID_PLACE_TOP, ID_PLACE_TRAY, ID_PLACE_BOTTOM,  // "Position on a vertical taskbar"
+    ID_HOTKEY_MIC, ID_HOTKEY_DEAFEN,  // "Mute hotkeys"
     ID_POSITION_FIRST = 700,  // "Position on the taskbar": ID_POSITION_FIRST + 0..5, then the custom value
     ID_POLL_FIRST = 500,  // "Check battery every": ID_POLL_FIRST + 0..7
     ID_LIMIT_OFF = 600, ID_LIMIT_FIRST,  // "Notify when charged to": off, then alerts::kChargeLimits
@@ -114,6 +121,8 @@ bool g_recordHistory = true;  // save readings for "Battery history..." (menu op
 int g_chargeLimit = 0;        // "Notify when charged to" 80/85/90%, 0 = off (the default)
 bool g_chargedAlert = true;   // "fully charged" notification (PR #3946, menu option)
 bool g_tieredAlerts = true;   // extra low-battery warnings at 10% and 5% (PR #3946, menu option)
+bool g_micHotkey = false;     // Ctrl+Alt+Shift+M mutes the default microphone ("Mute hotkeys" menu, off by default)
+bool g_deafenHotkey = false;  // Ctrl+Alt+Shift+D mutes the default playback device (deafen)
 bool g_shortRuntimeAlert = true;  // "charge today" notification when the time-to-empty is under 12 h (menu option)
 bool g_hoverCard = true;       // card when the mouse rests on a device (off: plain tooltip)
 bool g_hoverChart = true;      // 24-hour chart in that card
@@ -774,7 +783,7 @@ void TraySetVersion(UINT uid) {
 }
 
 bool TrayCall(DWORD msg, UINT uid, HICON icon, const std::wstring& tip, const wchar_t* infoTitle = nullptr,
-              const std::wstring& info = L"") {
+              const std::wstring& info = L"", DWORD infoFlags = NIIF_WARNING) {
     NOTIFYICONDATAW nid{ sizeof(nid) };
     nid.hWnd = g_hwnd;
     nid.uID = uid;
@@ -786,7 +795,7 @@ bool TrayCall(DWORD msg, UINT uid, HICON icon, const std::wstring& tip, const wc
         nid.uFlags |= NIF_INFO;
         CopyTip(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), infoTitle);
         CopyTip(nid.szInfo, ARRAYSIZE(nid.szInfo), info);
-        nid.dwInfoFlags = NIIF_WARNING;
+        nid.dwInfoFlags = infoFlags;
     }
     bool ok = Shell_NotifyIconW(msg, &nid) != FALSE;
     if (ok && msg == NIM_ADD) TraySetVersion(uid);
@@ -797,9 +806,9 @@ bool TrayCall(DWORD msg, UINT uid, HICON icon, const std::wstring& tip, const wc
 // NIM_ADD can time out and report failure although the icon was added, and NIM_MODIFY fails for an icon
 // the shell no longer has, so each one falls back to the other.
 bool TrayShow(bool added, UINT uid, HICON icon, const std::wstring& tip, const wchar_t* infoTitle = nullptr,
-              const std::wstring& info = L"") {
-    if (TrayCall(added ? NIM_MODIFY : NIM_ADD, uid, icon, tip, infoTitle, info)) return true;
-    if (!TrayCall(added ? NIM_ADD : NIM_MODIFY, uid, icon, tip, infoTitle, info)) return false;
+              const std::wstring& info = L"", DWORD infoFlags = NIIF_WARNING) {
+    if (TrayCall(added ? NIM_MODIFY : NIM_ADD, uid, icon, tip, infoTitle, info, infoFlags)) return true;
+    if (!TrayCall(added ? NIM_ADD : NIM_MODIFY, uid, icon, tip, infoTitle, info, infoFlags)) return false;
     if (!added) TraySetVersion(uid);
     return true;
 }
@@ -846,6 +855,50 @@ void ShowChargeLimitAlert(TrayEntry& e) {
 // The time-to-empty estimate says the device will not last the next 12 hours: once per discharge.
 void ShowShortRuntimeAlert(TrayEntry& e, const std::wstring& left) {
     ShowNotification(e, T(L"Charge today"), TF(L"{name} may run out in {time}", { { L"name", DisplayName(e) }, { L"time", left } }));
+}
+
+// A notice that belongs to no device (mute hotkeys): shown on the short-lived notification icon, like
+// widget-mode alerts, so it works in both display modes. Quiet: pressing a hotkey should not chime.
+void ShowAppNotice(const std::wstring& title, const std::wstring& message) {
+    if (!g_placeholderIcon) g_placeholderIcon = RenderIcon(L"-", -1, Foreground(), Foreground(), true);
+    g_alertIconAdded = TrayShow(g_alertIconAdded, ALERT_ICON_ID, g_placeholderIcon, L"BatteryHub", title.c_str(), message,
+                                NIIF_INFO | NIIF_NOSOUND);
+    if (g_alertIconAdded) SetTimer(g_hwnd, TIMER_ALERT_ICON, 60 * 1000, nullptr);
+}
+
+std::wstring HotkeyName(int id) { return id == HOTKEY_MIC ? L"Ctrl+Alt+Shift+M" : L"Ctrl+Alt+Shift+D"; }
+
+// Registers or drops one mute hotkey on the tray window. Returns false (and says so) when another app
+// already owns the key combination; the menu choice is kept, so it is tried again at the next start.
+bool ApplyMuteHotkey(int id, bool on) {
+    UnregisterHotKey(g_hwnd, id);
+    if (!on) return true;
+    if (RegisterHotKey(g_hwnd, id, HOTKEY_MODS | MOD_NOREPEAT, id == HOTKEY_MIC ? 'M' : 'D')) return true;
+    ShowAppNotice(T(L"Hotkey not available"),
+                  TF(L"{keys} is already used by another app, so BatteryHub can't use it.", { { L"keys", HotkeyName(id) } }));
+    return false;
+}
+
+void SetMuteHotkey(int id, bool on) {
+    bool& flag = id == HOTKEY_MIC ? g_micHotkey : g_deafenHotkey;
+    flag = on;
+    SaveBoolSetting(id == HOTKEY_MIC ? L"MicMuteHotkey" : L"DeafenHotkey", on);
+    if (ApplyMuteHotkey(id, on) && on)
+        ShowAppNotice(T(L"Mute hotkeys"),
+                      TF(id == HOTKEY_MIC ? L"Press {keys} to mute or unmute the microphone."
+                                          : L"Press {keys} to mute or unmute the headset sound.",
+                         { { L"keys", HotkeyName(id) } }));
+}
+
+void OnMuteHotkey(int id) {
+    bool mic = id == HOTKEY_MIC;
+    int state = audio_mute::Toggle(mic ? audio_mute::Flow::Capture : audio_mute::Flow::Render);
+    if (state < 0) ShowAppNotice(T(L"Mute hotkeys"), mic ? T(L"No microphone found") : T(L"No playback device found"));
+    else {
+        std::wstring title = mic ? (state ? T(L"Microphone muted") : T(L"Microphone on"))
+                                 : (state ? T(L"Headset muted") : T(L"Headset sound on"));
+        ShowAppNotice(title, TF(state ? L"Press {keys} to unmute." : L"Press {keys} to mute.", { { L"keys", HotkeyName(id) } }));
+    }
 }
 
 void UpdatePlaceholder() {
@@ -1663,6 +1716,15 @@ void ShowMenu() {
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Check battery every"));
         icons.SetLast(m, 0xE916);  // Stopwatch
     }
+    {
+        HMENU sub = CreatePopupMenu();
+        AppendMenuW(sub, MF_STRING | (g_micHotkey ? MF_CHECKED : 0), ID_HOTKEY_MIC,
+                    TF(L"Mute or unmute the microphone ({keys})", { { L"keys", HotkeyName(HOTKEY_MIC) } }).c_str());
+        AppendMenuW(sub, MF_STRING | (g_deafenHotkey ? MF_CHECKED : 0), ID_HOTKEY_DEAFEN,
+                    TF(L"Mute or unmute the headset sound ({keys})", { { L"keys", HotkeyName(HOTKEY_DEAFEN) } }).c_str());
+        AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Mute hotkeys"));
+        icons.SetLast(m, 0xE720);  // Microphone
+    }
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
     AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
@@ -1719,6 +1781,8 @@ void ShowMenu() {
             }
             break;
         case ID_CHARGED_ALERT: g_chargedAlert = !g_chargedAlert; SaveBoolSetting(L"ChargedAlert", g_chargedAlert); break;
+        case ID_HOTKEY_MIC: SetMuteHotkey(HOTKEY_MIC, !g_micHotkey); break;
+        case ID_HOTKEY_DEAFEN: SetMuteHotkey(HOTKEY_DEAFEN, !g_deafenHotkey); break;
         case ID_TIERED_ALERTS: g_tieredAlerts = !g_tieredAlerts; SaveBoolSetting(L"TieredAlerts", g_tieredAlerts); break;
         case ID_SHORT_RUNTIME_ALERT: g_shortRuntimeAlert = !g_shortRuntimeAlert; SaveBoolSetting(L"ShortRuntimeAlert", g_shortRuntimeAlert); break;
         case ID_HOVER_CARD:
@@ -2103,6 +2167,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return TRUE;
+        case WM_HOTKEY:
+            if (wp == HOTKEY_MIC || wp == HOTKEY_DEAFEN) OnMuteHotkey((int)wp);
+            return 0;
         case WM_DEVICE_EVENT:
             RefreshSoon((UINT)lp);
             return 0;
@@ -2127,6 +2194,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_DESTROY:
+            UnregisterHotKey(h, HOTKEY_MIC);
+            UnregisterHotKey(h, HOTKEY_DEAFEN);
             updates::Shutdown();
             KillTimer(h, TIMER_DEBOUNCE);
             KillTimer(h, TIMER_RESUME);
@@ -2460,6 +2529,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     battery_intelligence::Initialize(g_demo);
     Reconcile();
     UpdatePlaceholder();  // something to click on until the first poll finishes
+    g_micHotkey = LoadBoolSetting(L"MicMuteHotkey", false);
+    g_deafenHotkey = LoadBoolSetting(L"DeafenHotkey", false);
+    if (g_micHotkey) ApplyMuteHotkey(HOTKEY_MIC, true);
+    if (g_deafenHotkey) ApplyMuteHotkey(HOTKEY_DEAFEN, true);
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (!g_demo) {
