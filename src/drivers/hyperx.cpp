@@ -11,8 +11,13 @@
 // github.com/radoslavchobanov/PlasmaNGenuity (MIT), see PulsefireDart;
 // the others follow github.com/Sapd/HeadsetControl.
 #include "drivers.h"
+#include "hyperx_stinger2_gate.h"
 
 #include <cmath>
+#include <map>
+
+// The clock the Cloud Stinger 2 gate runs on; tests replace it.
+ULONGLONG (*HyperXClock)() = [] { return (ULONGLONG)GetTickCount64(); };
 
 namespace {
 
@@ -329,6 +334,91 @@ bool StingerCore(const HidColl& c, DeviceStatus& s) {
     return true;
 }
 
+// Cloud Stinger 2 Wireless (03F0:0D93): the Cloud II Wireless read-only request 06 FF BB <cmd> on the FF90:0303
+// collection (MI_03 Col03); 01 -> [4] 1 = headset linked, 02 -> [7] %, 03 -> [4] 1 charging / 2 full.
+// Bytes from github.com/esdedev/nogenuity (docs/PROTOCOL.md and the 0D93 hid.log in issue #22, where 02 answered
+// 06 FF BB 02 00 0F 12 3E = 62%). Unlike the Cloud II, the link state is asked first, so nothing goes to the
+// headset while it is off, and the charge state only once a level came back. Not verified on hardware here.
+bool QueryStinger2(const HidColl& c, DeviceStatus& s) {
+    HidDev d;
+    if (!d.Open(c)) return false;
+    auto q = [&](BYTE cmd, std::vector<BYTE>& r) {
+        return Query(d, { 0x06, 0xFF, 0xBB, cmd }, r, 1000,
+                     [cmd](const std::vector<BYTE>& r) { return r.size() >= 8 && r[0] == 0x06 && r[1] == 0xFF && r[2] == 0xBB && r[3] == cmd; });
+    };
+    std::vector<BYTE> r;
+    if (!q(0x01, r)) return false;
+    s = Base(c.pid, L"HyperX Cloud Stinger 2 Wireless");
+    s.connected = r[4] == 0x01;
+    if (!s.connected) return true;
+    if (q(0x02, r) && r[7] <= 100) s.percent = r[7];
+    if (s.percent >= 0 && q(0x03, r)) {
+        s.charging = r[4] == 0x01 || r[4] == 0x02;
+        s.full = r[4] == 0x02;
+    }
+    return true;
+}
+
+// The Stinger 2 receiver is claimed whenever it is present, so the generic HID fallback never probes its
+// collections, and it is only queried when stinger2::Gate allows it. Between rounds the last reading is
+// reported again; while backing off after a failure it is reported as asleep, which keeps the last level dimmed.
+void PollStinger2(PollContext& ctx) {
+    constexpr USHORT kVid = 0x03F0, kPid = 0x0D93;
+    struct Receiver {
+        stinger2::Gate gate;
+        DeviceStatus last;
+        bool haveLast = false;
+    };
+    static std::map<std::wstring, Receiver> receivers;  // by HID path: a replugged receiver starts over
+    static bool polled = false;
+    const bool appRunning = polled;
+    polled = true;
+
+    if (ctx.IsClaimed(kVid, kPid)) return;
+    bool present = false;
+    for (const auto& c : ctx.colls) present |= c.vid == kVid && c.pid == kPid;
+    auto colls = ctx.Find(kVid, kPid, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; });
+    for (auto it = receivers.begin(); it != receivers.end();) {
+        bool still = false;
+        for (const HidColl* c : colls) still |= c->path == it->first;
+        it = still ? std::next(it) : receivers.erase(it);
+    }
+    if (!present) return;
+    ctx.Claim(kVid, kPid);
+    if (colls.empty()) return;
+
+    const HidColl& c = *colls.front();
+    Receiver& rx = receivers[c.path];
+    const ULONGLONG now = HyperXClock();
+    rx.gate.Seen(now, appRunning);
+    auto reportLast = [&](bool stale) {
+        if (!rx.haveLast) return;
+        DeviceStatus s = rx.last;
+        if (stale && s.connected) {
+            s.asleep = true;
+            s.percent = -1;
+        }
+        ctx.Add(s, kVid, kPid);
+    };
+    if (!rx.gate.MayQuery(now)) {
+        reportLast(rx.gate.BackingOff(now));
+        return;
+    }
+    rx.gate.Begin(now);
+    DeviceStatus s;
+    bool answered = QueryStinger2(c, s);
+    if (answered && (!s.connected || s.percent >= 0)) {
+        rx.gate.Succeeded();
+        rx.last = s;
+        rx.haveLast = true;
+        ctx.Add(s, kVid, kPid);
+        return;
+    }
+    rx.gate.Failed(now);
+    if (answered) ctx.Add(s, kVid, kPid);  // linked, level missing: shown without a level
+    else reportLast(true);
+}
+
 struct Model {
     USHORT vid;
     std::vector<USHORT> pids;
@@ -343,7 +433,8 @@ const Model kModels[] = {
     // Cloud III S: report 0C lives on the 64/64-byte collection, which Windows lists under usage page 01C0
     // (not a vendor page). The FF13 (62-byte) and FFC0 (32-byte) collections don't carry it.
     { 0x03F0, { 0x06BE, 0x02CC }, [](const HidColl& c) { return c.outLen() == 64 && c.inLen() == 64; }, Cloud3S },
-    { 0x03F0, { 0x0696, 0x018B, 0x0D93, 0x0C8C }, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; }, Cloud2 },  // 0C8C: Cloud Flight for PS, device request #2561, untested
+    // 0D93 (Cloud Stinger 2 Wireless) is not here: PollStinger2 rate-limits it.
+    { 0x03F0, { 0x0696, 0x018B, 0x0C8C }, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; }, Cloud2 },  // 0C8C: Cloud Flight for PS, device request #2561, untested
     { 0x0951, { 0x1718 }, [](const HidColl& c) { return c.outLen() == 62; }, Cloud2Kingston },
     // Cloud Flight S (0951:16EA / 16EB) shares the Cloud II Wireless read-only protocol.
     // 0951:16EA: FF13:0001 on interface 5, 62-byte input/output; issue #348.
@@ -375,6 +466,7 @@ const Model kModels[] = {
 }  // namespace
 
 void PollHyperX(PollContext& ctx) {
+    PollStinger2(ctx);
     for (const auto& m : kModels) {
         for (USHORT pid : m.pids) {
             if (ctx.IsClaimed(m.vid, pid)) continue;
