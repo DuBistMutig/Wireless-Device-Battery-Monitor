@@ -83,6 +83,10 @@ original global 15% threshold, independently of the notification setting.
 
 Two more warnings follow the first one during the same discharge: **10%** (when the threshold is above 10%) and **5%**. Turn them off with **Warn again at 10% and 5%** in the menu. **Notify when fully charged** says once per charge when a charging device is seen reaching full; a device that is already full when the app starts says nothing.
 
+## Now playing
+
+**Display settings > Show what is playing on the taskbar** (off by default) puts what Windows says is playing into the taskbar, just left of the battery levels (or of the tray icons): the cover art (or video thumbnail), the title, the artist or channel (or the app, when there is none), and previous, play/pause and next buttons. It works with anything that reports to the Windows media controls (the media flyout above the volume slider): YouTube, Netflix, Spotify or Apple Music in Chrome, Edge or Firefox, and desktop apps such as Spotify, Apple Music or Media Player. A button the source does not offer is greyed out (many sites have no *next* for a single video). It follows the session the media keys control and updates from Windows' change events, without polling, and hides when nothing is playing. It is shown on a bottom or top taskbar of the main monitor (not on left / right or right-to-left taskbars). The choice is saved in `Software\WirelessBattery` (`NowPlayingPanel`).
+
 ## Battery history & insights
 
 Right-click a device in the taskbar widget or tray menu and choose **Battery history...**.

@@ -47,6 +47,7 @@
 #include "audio_mute.h"
 #include "hotkey_model.h"
 #include "shortcuts_dialog.h"
+#include "now_playing.h"
 
 namespace {
 
@@ -90,6 +91,7 @@ enum MenuId : UINT {
     ID_MONITOR_ALL = 300, ID_MONITOR_MAIN, ID_MONITOR_FIRST,  // "Show the widget on": ID_MONITOR_FIRST + 0..31
     ID_DEVICE_FIRST = 1000
 };
+constexpr UINT ID_NOW_PLAYING = 800;  // "Show what is playing on the taskbar" (Display settings)
 enum DeviceCmd : UINT {
     DEV_TOGGLE, DEV_LEFT, DEV_RIGHT, DEV_RENAME, DEV_RESET_NAME, DEV_HISTORY,
     DEV_ALERT_FIRST = 6, DEV_ALERT_DEFAULT = DEV_ALERT_FIRST + 8, DEV_ALERT_OFF,
@@ -1810,6 +1812,8 @@ void ShowMenu() {
     AppendMenuW(display, emptyFlags, ID_TRAY_WHEN_EMPTY, T(L"Move to tray when no devices"));
     AppendMenuW(display, MF_STRING | (g_showDisconnectedDevices ? MF_CHECKED : 0), ID_SHOW_DISCONNECTED, T(L"Show disconnected devices"));
     AppendMenuW(display, MF_STRING | (g_dimSleeping ? MF_CHECKED : 0), ID_DIM_SLEEPING, T(L"Dim sleeping devices"));
+    AppendMenuW(display, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(display, MF_STRING | (now_playing::Enabled() ? MF_CHECKED : 0), ID_NOW_PLAYING, T(L"Show what is playing on the taskbar"));
     AppendMenuW(m, MF_POPUP, (UINT_PTR)display, T(L"Display settings"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -1939,6 +1943,11 @@ void ShowMenu() {
         case ID_TRACK_SINCE: SetTrackSince(!g_trackSince); break;
         case ID_TRACK_AWAKE: SetTrackAwake(!g_trackAwake); break;
         case ID_TRACK_EMPTY: SetTrackEmpty(!g_trackEmpty); break;
+        case ID_NOW_PLAYING:
+            if (now_playing::Enabled()) now_playing::Disable();
+            else now_playing::Enable(g_inst, g_lightTaskbar, true);
+            SaveBoolSetting(L"NowPlayingPanel", now_playing::Enabled());
+            break;
         case ID_ANIMATE_CHARGING:
             g_animateCharging = !g_animateCharging;
             SaveBoolSetting(L"AnimateCharging", g_animateCharging);
@@ -2345,7 +2354,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
             if (lp && !lstrcmpW((LPCWSTR)lp, L"ImmersiveColorSet")) {
                 bool light = ReadLightTaskbar();
-                if (light != g_lightTaskbar) { g_lightTaskbar = light; ApplyMenuTheme(light); RedrawAll(); widget::SetLightTheme(light); }
+                if (light != g_lightTaskbar) { g_lightTaskbar = light; ApplyMenuTheme(light); RedrawAll(); widget::SetLightTheme(light); now_playing::SetLightTheme(light); }
             }
             return 0;
         case WM_DESTROY:
@@ -2360,6 +2369,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_alertIconAdded) { TrayDelete(ALERT_ICON_ID); g_alertIconAdded = false; }
             widget::Destroy();
             dashboard::Close();
+            now_playing::Disable();
             battery_intelligence::Shutdown();
             for (auto& src : g_sources) src->Stop();
             SetEvent(g_stopEvt);
@@ -2688,6 +2698,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     LoadBindings();
     ApplyHotkeys(true);
     if (LoadBoolSetting(L"MicTrayIcon", false)) SetMicIcon(true);
+    if (LoadBoolSetting(L"NowPlayingPanel", false)) now_playing::Enable(inst, g_lightTaskbar, false);
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (!g_demo) {
