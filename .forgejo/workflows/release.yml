@@ -51,7 +51,8 @@ jobs:
             code=$(curl -sS -o "$RUNNER_TEMP/reply" -w "%{http_code}" "$@") || return 1
             case "$code" in 2*) cat "$RUNNER_TEMP/reply";; *) echo "HTTP $code: $(cat "$RUNNER_TEMP/reply")" >&2; return 1;; esac
           }
-          id=$(api -H "$auth" "$API/releases/tags/$GITHUB_REF_NAME" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).id||"")}catch{console.log("")}})')
+          # 404 here just means the release doesn't exist yet (the shell runs with pipefail).
+          id=$( (api -H "$auth" "$API/releases/tags/$GITHUB_REF_NAME" 2>/dev/null || true) | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).id||"")}catch{console.log("")}})')
           if [ -z "$id" ]; then
             body=$(node -e 'console.log(JSON.stringify({tag_name: process.argv[1], name: "BatteryHub " + process.argv[2],
               body: "Windows: download BatteryHub-Setup-" + process.argv[2] + ".exe (installer) or the portable zip.\nLinux: .deb (Debian/Ubuntu), .rpm (Fedora/openSUSE) or .tar.gz.\nChecksums are in the SHA256SUMS files."}))' "$GITHUB_REF_NAME" "$WB_VERSION")
