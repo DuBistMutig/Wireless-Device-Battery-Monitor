@@ -46,14 +46,19 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           auth="Authorization: token $TOKEN"
-          id=$(curl -fsS -H "$auth" "$API/releases/tags/$GITHUB_REF_NAME" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).id||"")}catch{console.log("")}})')
+          # curl wrapper: prints the reply, or the HTTP status and reply on stderr and fails.
+          api() {
+            code=$(curl -sS -o "$RUNNER_TEMP/reply" -w "%{http_code}" "$@") || return 1
+            case "$code" in 2*) cat "$RUNNER_TEMP/reply";; *) echo "HTTP $code: $(cat "$RUNNER_TEMP/reply")" >&2; return 1;; esac
+          }
+          id=$(api -H "$auth" "$API/releases/tags/$GITHUB_REF_NAME" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).id||"")}catch{console.log("")}})')
           if [ -z "$id" ]; then
             body=$(node -e 'console.log(JSON.stringify({tag_name: process.argv[1], name: "BatteryHub " + process.argv[2],
               body: "Windows: download BatteryHub-Setup-" + process.argv[2] + ".exe (installer) or the portable zip.\nLinux: .deb (Debian/Ubuntu), .rpm (Fedora/openSUSE) or .tar.gz.\nChecksums are in the SHA256SUMS files."}))' "$GITHUB_REF_NAME" "$WB_VERSION")
-            id=$(curl -fsS -H "$auth" -H "Content-Type: application/json" -d "$body" "$API/releases" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).id))')
+            id=$(api -H "$auth" -H "Content-Type: application/json" -d "$body" "$API/releases" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).id))')
           fi
           echo "Release id $id"
           for f in dist/*.deb dist/*.rpm dist/*.tar.gz dist/SHA256SUMS-linux.txt; do
-            curl -fsS -H "$auth" -F "attachment=@$f" "$API/releases/$id/assets?name=$(basename "$f")" > /dev/null
+            api -H "$auth" -F "attachment=@$f" "$API/releases/$id/assets?name=$(basename "$f")" > /dev/null
             echo "Attached $(basename "$f")"
           done
