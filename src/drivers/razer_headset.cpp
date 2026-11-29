@@ -33,6 +33,7 @@
 // on for one query and off again afterwards, like the BlackShark V2 Pro. The headset does not answer when it
 // is off, out of range or in Bluetooth mode. Customer data GET (group 08, body 03 <cmd> 00 00), reply op 01:
 // cmd 21 = battery 0-100, cmd 2A = cable (00 / 01).
+// Query rounds are rate-limited by razer_barracuda_gate.h (headset going mute until replugged, see there).
 // Protocol from github.com/mehdibouchami/razer-barracuda-x-battery (YS-Tech framing) and
 // github.com/nightdevx/barracuda-x-battery (checked on a 1532:0550 receiver).
 // 1532:054E uses the same collection and protocol, verified on real hardware.
@@ -43,10 +44,14 @@
 // inside are the same as on 0550. Framing from github.com/KhromotozzDevOut/razer-barracuda-battery-tray and
 // issue #277.
 #include "drivers.h"
+#include "razer_barracuda_gate.h"
 
 #include <algorithm>
 #include <iterator>
 #include <map>
+
+// The clock the Barracuda X (2022) gate runs on; tests replace it.
+ULONGLONG (*RazerHeadsetClock)() = [] { return (ULONGLONG)GetTickCount64(); };
 
 namespace {
 
@@ -414,6 +419,7 @@ public:
     bool RemoteMode(bool on) {
         std::vector<BYTE> f;
         if (!Command(0x0E, { 0x02, 0xE1, (BYTE)(on ? 1 : 0) })) return false;
+        if (on) remoteSent_ = true;
         BYTE seq = seq_;
         return Await([seq](const std::vector<BYTE>& r) { return r.size() >= 13 && r[10] == 0x0E && r[11] == (BYTE)(0x80 | seq); }, 800, f) &&
                f[12] == 0;
@@ -426,39 +432,97 @@ public:
         bool ok = Await([cmd](const std::vector<BYTE>& r) { return r.size() >= 13 && r[2] == 0x08 && r[10] == cmd && r[11] == 0x01; }, 1000, f);        return (ok && f[12] >= 1 && f.size() >= 14) ? f[13] : -1;
     }
 
+    // Remote mode on reached the receiver, acknowledged or not: it must be switched off again.
+    bool RemoteSent() const { return remoteSent_; }
+
 private:
     static constexpr BYTE kMagic[2] = { 0x50, 0x49 };
     HidDev dev_;
     std::vector<BYTE> stream_;
     BYTE seq_ = 0;
-    bool macronix_ = false;
+    bool macronix_ = false, remoteSent_ = false;
 };
 
+// One query round. Returns false when the headset did not answer (off, out of range, Bluetooth mode). Remote
+// mode is switched off again whenever the request to switch it on reached the receiver, even unacknowledged:
+// a receiver left forwarding to the headset is what the "goes mute until replugged" reports point at.
+bool QueryBarracudaX(const HidColl& c, USHORT pid, DeviceStatus& s) {
+    BarracudaLink link;
+    if (!link.Open(c, pid == 0x0552)) return false;
+    int level = -1, cable = -1;
+    if (link.RemoteMode(true)) {
+        level = link.Get(0x21);
+        if (level >= 0 && level <= 100) cable = link.Get(0x2A);
+    }
+    if (link.RemoteSent()) link.RemoteMode(false);
+    if (level < 0 || level > 100) return false;
+    s = DeviceStatus{};
+    s.key = L"barracuda:" + Hex4(pid);
+    s.name = L"Razer Barracuda X (2022)";
+    s.kind = DeviceKind::Headset;
+    s.via = L"2.4 GHz receiver";
+    s.percent = level;
+    s.charging = cable == 1;
+    return true;
+}
+
+// The receiver is claimed whenever it is present, so the generic HID fallback never probes it, and it is only
+// queried when barracuda::Gate allows it. Between rounds the last reading is reported again; while backing off
+// after a failed round it is reported as asleep, which keeps the last level dimmed.
 void PollBarracudaX(PollContext& ctx) {
+    struct Receiver {
+        barracuda::Gate gate;
+        DeviceStatus last;
+        bool haveLast = false;
+    };
+    static std::map<std::wstring, Receiver> receivers;  // by HID path: a replugged receiver starts over
+    static bool polled = false;
+    const bool appRunning = polled;
+    polled = true;
+
+    std::vector<std::wstring> paths;  // every receiver collection seen this poll
     for (USHORT pid : { (USHORT)0x054E, (USHORT)0x0550, (USHORT)0x0552 }) {
         if (ctx.IsClaimed(0x1532, pid)) continue;
-        const bool macronix = pid == 0x0552;
-        const USHORT usage = macronix ? 0x0000 : 0x0001;
+        bool present = false;
+        for (const auto& c : ctx.colls) present |= c.vid == 0x1532 && c.pid == pid;
+        if (!present) continue;
+        ctx.Claim(0x1532, pid);
+        const USHORT usage = pid == 0x0552 ? 0x0000 : 0x0001;
         auto colls = ctx.Find(0x1532, pid, [usage](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == usage && c.outLen() >= 64 && c.inLen() >= 64; });
-        for (const HidColl* c : colls) {
-            BarracudaLink link;
-            if (!link.Open(*c, macronix)) continue;
-            if (!link.RemoteMode(true)) continue;  // receiver without a connected headset (off, out of range, Bluetooth mode)
-            int level = link.Get(0x21);
-            int cable = level >= 0 ? link.Get(0x2A) : -1;
-            link.RemoteMode(false);
-            if (level < 0 || level > 100) continue;
-            DeviceStatus s;
-            s.key = L"barracuda:" + Hex4(pid);
-            s.name = L"Razer Barracuda X (2022)";
-            s.kind = DeviceKind::Headset;
-            s.via = L"2.4 GHz receiver";
-            s.percent = level;
-            s.charging = cable == 1;
+        if (colls.empty()) continue;
+
+        const HidColl& c = *colls.front();
+        paths.push_back(c.path);
+        Receiver& rx = receivers[c.path];
+        const ULONGLONG now = RazerHeadsetClock();
+        rx.gate.Seen(now, appRunning);
+        auto reportLast = [&](bool stale) {
+            if (!rx.haveLast) return;
+            DeviceStatus s = rx.last;
+            if (stale && s.connected) {
+                s.asleep = true;
+                s.percent = -1;
+            }
             ctx.Add(s, 0x1532, pid);
-            break;
+        };
+        if (!rx.gate.MayQuery(now)) {
+            reportLast(rx.gate.BackingOff(now));
+            continue;
+        }
+        rx.gate.Begin(now);
+        DeviceStatus s;
+        if (QueryBarracudaX(c, pid, s)) {
+            rx.gate.Succeeded();
+            rx.last = s;
+            rx.haveLast = true;
+            ctx.Add(s, 0x1532, pid);
+        } else {
+            rx.gate.Failed(now);
+            reportLast(true);
         }
     }
+    for (auto it = receivers.begin(); it != receivers.end();)
+        it = std::find(paths.begin(), paths.end(), it->first) != paths.end() ? std::next(it) : receivers.erase(it);
 }
 
 // BlackShark V3 X (1532:057D HyperSpeed dongle, 057C cable): a different protocol on interface 0.
