@@ -130,6 +130,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/nzxt_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/akg_driver_test.cpp src/drivers/akg.cpp -o build/akg_driver_test.exe
 	./build/akg_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/eightbitdo_driver_test.cpp src/drivers/eightbitdo.cpp -o build/eightbitdo_driver_test.exe
+	./build/eightbitdo_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/finalmouse_driver_test.cpp src/drivers/finalmouse.cpp -o build/finalmouse_driver_test.exe
 	./build/finalmouse_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/keychron_driver_test.cpp src/drivers/keychron.cpp -o build/keychron_driver_test.exe
