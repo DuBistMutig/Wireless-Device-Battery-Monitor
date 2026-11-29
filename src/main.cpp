@@ -51,6 +51,8 @@
 #include "audio_mute.h"
 #include "hotkey_model.h"
 #include "shortcuts_dialog.h"
+#include "headset_settings.h"
+#include "drivers/headsetcontrol.h"
 #include "now_playing.h"
 
 namespace {
@@ -60,6 +62,7 @@ constexpr UINT WM_RESULTS = WM_APP + 2;
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
 constexpr UINT WM_MIC_STATE = WM_APP + 5;     // default microphone muted/unmuted; wParam 1: the device changed
+constexpr UINT WM_HSC_RESULT = WM_APP + 40;   // a headset setting finished; lParam: hsc::ApplyResult* (deleted here)
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
@@ -109,6 +112,9 @@ enum DeviceCmd : UINT {
     DEV_STRIDE = 128
 };
 constexpr UINT ID_INSTALL_OTHER = 850;   // "Install another version..."
+constexpr UINT ID_HEADSET_CONTROLS = 860;  // "Headset controls (HeadsetControl)", off by default
+// A headset's "Headset settings": ID_HSC_FIRST + device index * kSlotCount + headset_settings slot (first 64 devices).
+constexpr UINT ID_HSC_FIRST = 0xE000, HSC_MAX_DEVICES = 64;
 constexpr UINT ID_FORGET_FIRST = 900;    // "Forget a device": ID_FORGET_FIRST + 0..98
 // "Icon colour" presets (0xRRGGBB) and their names; "Automatic" and "Custom colour..." are separate entries.
 const int kIconColors[] = { 0xE81123, 0xF7630C, 0xFFB900, 0x16C60C, 0x0078D4, 0x00B7C3, 0x8E44AD, 0xE3008C };
@@ -150,6 +156,7 @@ bool g_chargedAlert = true;   // "fully charged" notification (PR #3946, menu op
 bool g_tieredAlerts = true;   // extra low-battery warnings at 10% and 5% (PR #3946, menu option)
 std::vector<hotkeys::Binding> g_bindings;  // keyboard shortcuts (registry "Hotkeys"); both mute ones off by default
 int g_registeredHotkeys = 0;                // hotkey ids 1..this may be registered
+bool g_headsetControls = false;  // "Headset controls (HeadsetControl)": per-headset settings submenus (off by default)
 bool g_micIcon = false;       // tray icon with the default microphone's state, click to mute (menu option, off by default)
 bool g_micIconAdded = false;
 HICON g_micIconHandle = nullptr;
@@ -2077,12 +2084,137 @@ void SeparateDevices(const std::wstring& key) {
     SetEvent(g_refreshEvt);
 }
 
+// ---- opt-in headset settings (HeadsetControl) ------------------------------------------------
+// The one exception to the read-only rule: with "Headset controls (HeadsetControl)" on, a headset's menu offers
+// the settings HeadsetControl lists for it, and headsetcontrol.exe runs only when one is clicked. Nothing is
+// sent on a poll, at startup, on a timer or after a reconnect. Headsets don't report most of these values back,
+// so the tick shows the last value set from this menu (saved per device key), not a reading.
+
+// The HeadsetControl headset behind a menu entry: its own "hsc:VID:PID" entry, or a headset read by a built-in
+// driver whose vendor id matches exactly one headset in HeadsetControl's list.
+const hsc::Info* HeadsetControlFor(const TrayEntry& e, const std::vector<hsc::Info>& devices) {
+    const std::wstring& k = e.st.key;
+    if (k.rfind(L"hsc:", 0) == 0 && k.size() >= 13) {
+        USHORT vid = (USHORT)wcstoul(k.substr(4, 4).c_str(), nullptr, 16), pid = (USHORT)wcstoul(k.substr(9, 4).c_str(), nullptr, 16);
+        for (const auto& d : devices)
+            if (d.vid == vid && d.pid == pid) return &d;
+        return nullptr;
+    }
+    if (e.st.kind != DeviceKind::Headset || !e.st.vid) return nullptr;
+    const hsc::Info* match = nullptr;
+    for (const auto& d : devices)
+        if (d.vid == e.st.vid) {
+            if (match) return nullptr;  // two headsets of that brand: can't tell which one this is
+            match = &d;
+        }
+    return match;
+}
+
+const wchar_t* HeadsetSettingName(headset_settings::Setting s) {
+    using headset_settings::Setting;
+    switch (s) {
+        case Setting::Lights: return T(L"Lights");
+        case Setting::Sidetone: return T(L"Sidetone");
+        case Setting::InactiveTime: return T(L"Auto power-off");
+        case Setting::VoicePrompts: return T(L"Voice prompts");
+        case Setting::EqPreset: return T(L"Equalizer preset");
+    }
+    return L"";
+}
+
+std::wstring HeadsetChoiceLabel(headset_settings::Setting s, int value, const hsc::Info& info) {
+    using headset_settings::Setting;
+    switch (s) {
+        case Setting::Lights:
+        case Setting::VoicePrompts: return T(value ? L"On" : L"Off");
+        case Setting::Sidetone: return T(value == 0 ? L"Off" : value == 32 ? L"Low" : value == 64 ? L"Medium" : L"High");
+        case Setting::InactiveTime: return value == 0 ? T(L"Never") : TF(L"{minutes} min", { { L"minutes", std::to_wstring(value) } });
+        case Setting::EqPreset:
+            if (value >= 0 && value < (int)info.eqPresets.size() && !info.eqPresets[value].empty()) return info.eqPresets[value];
+            return TF(L"Preset {number}", { { L"number", std::to_wstring(value + 1) } });
+    }
+    return L"";
+}
+
+void AppendHeadsetSettings(HMENU sub, const std::wstring& key, const hsc::Info& info, UINT first) {
+    HMENU hs = CreatePopupMenu();
+    const device_prefs::Prefs* prefs = device_prefs::Find(key);
+    int eqCount = (int)info.eqPresets.size();
+    for (const auto& i : headset_settings::Settings()) {
+        int n = headset_settings::ChoiceCount(i, info.caps, eqCount);
+        if (!n) continue;
+        int last = INT_MIN;  // last value set from this menu (headsets don't report most of these back)
+        if (prefs) {
+            auto it = prefs->extra.find(i.pref);
+            if (it != prefs->extra.end()) last = _wtoi(it->second.c_str());
+        }
+        HMENU choices = CreatePopupMenu();
+        for (int c = 0; c < n; c++) {
+            int v = headset_settings::ChoiceValue(i, c);
+            AppendMenuW(choices, MF_STRING | (v == last ? MF_CHECKED : 0), first + i.firstSlot + c,
+                        HeadsetChoiceLabel(i.setting, v, info).c_str());
+        }
+        AppendMenuW(hs, MF_POPUP, (UINT_PTR)choices, HeadsetSettingName(i.setting));
+    }
+    if (!GetMenuItemCount(hs)) AppendMenuW(hs, MF_STRING | MF_GRAYED, 0, T(L"HeadsetControl lists no settings for this headset"));
+    AppendMenuW(hs, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hs, MF_STRING | MF_GRAYED, 0, T(L"Ticks show the last choice made here"));
+    AppendMenuW(sub, MF_POPUP, (UINT_PTR)hs, T(L"Headset settings"));
+}
+
+void TraceLine(const std::wstring& text) {
+    if (!g_trace) return;
+    wchar_t path[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, path)) return;
+    wcscat_s(path, L"wirelessbattery-trace.log");
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fwprintf(f, L"%02d:%02d:%02d.%03d  %ls\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, text.c_str());
+    fclose(f);
+}
+
+// A click in "Headset settings": the slot is checked against the headset's capabilities again before anything runs.
+void ApplyHeadsetSetting(const std::wstring& key, const hsc::Info& info, int slot) {
+    headset_settings::Setting setting;
+    int value = 0;
+    std::vector<std::wstring> argv;
+    int eqCount = (int)info.eqPresets.size();
+    if (!g_headsetControls || !headset_settings::DecodeSlot(slot, info.caps, eqCount, setting, value) ||
+        !headset_settings::BuildArgs(info.caps, eqCount, info.vid, info.pid, setting, value, argv))
+        return;
+    if (!hsc::ApplyAsync(g_hwnd, WM_HSC_RESULT, key, headset_settings::Find(setting)->pref, value, argv))
+        ShowAppNotice(T(L"Headset settings"), T(L"HeadsetControl was not found."));
+}
+
+void OnHeadsetSettingResult(hsc::ApplyResult* r) {
+    TraceLine(L"headsetcontrol: " + r->command + L"  -> " + (r->ok ? L"ok" : L"failed") + (r->output.empty() ? L"" : L": " + r->output));
+    auto it = g_entries.find(r->key);
+    std::wstring name = it != g_entries.end() ? DisplayName(it->second) : L"Headset";
+    std::wstring setting;
+    for (const auto& i : headset_settings::Settings())
+        if (r->pref == i.pref) setting = HeadsetSettingName(i.setting);
+    if (r->ok) {
+        device_prefs::Get(r->key).extra[r->pref] = std::to_wstring(r->value);
+        PrefsChanged();
+        ShowAppNotice(T(L"Headset settings"), TF(L"{setting} changed on {name}.", { { L"setting", setting }, { L"name", name } }));
+    } else {
+        ShowAppNotice(T(L"Headset settings"), TF(L"Could not change {setting} on {name}: {error}",
+                                                 { { L"setting", setting }, { L"name", name }, { L"error", r->output } }));
+    }
+    delete r;
+}
+
 void ShowMenu() {
     ApplyMenuTheme(g_lightTaskbar);
     MenuIcons icons(g_lightTaskbar);  // freed after the menu closes
     HMENU m = CreatePopupMenu();
     std::vector<std::wstring> keys;  // device index -> device key; menu id ID_DEVICE_FIRST + index * DEV_STRIDE + command
     std::vector<std::vector<std::wstring>> joinTargets;  // device index -> the devices offered in "Join with another connection"
+    // "Headset settings": HeadsetControl's last battery poll, nothing is run to build the menu.
+    const std::vector<hsc::Info> hscDevices = g_headsetControls ? hsc::Devices() : std::vector<hsc::Info>{};
+    std::vector<const hsc::Info*> hscFor;  // device index -> its HeadsetControl headset (or null)
     // Opened on a taskbar while there are several: devices can be left out of that monitor's widget.
     POINT menuPt{};
     GetCursorPos(&menuPt);
@@ -2133,6 +2265,8 @@ void ShowMenu() {
         AppendMenuW(sub, MF_STRING, base + DEV_HISTORY, T(L"Battery history..."));
         icons.SetLast(sub, 0xE81C);  // History
         AppendMenuW(sub, MF_STRING, base + DEV_DASHBOARD, T(L"View in dashboard..."));
+        hscFor.push_back(keys.size() < HSC_MAX_DEVICES ? HeadsetControlFor(*e, hscDevices) : nullptr);
+        if (hscFor.back()) AppendHeadsetSettings(sub, k, *hscFor.back(), ID_HSC_FIRST + (UINT)keys.size() * headset_settings::kSlotCount);
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
         const device_prefs::Prefs* prefs = device_prefs::Find(k);
         {   // the device's look on the taskbar
@@ -2421,6 +2555,7 @@ void ShowMenu() {
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Microphone and headset mute"));
         icons.SetLast(m, 0xE720);  // Microphone
     }
+    AppendMenuW(m, MF_STRING | (g_headsetControls ? MF_CHECKED : 0), ID_HEADSET_CONTROLS, T(L"Headset controls (HeadsetControl)"));
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
     AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
@@ -2482,6 +2617,7 @@ void ShowMenu() {
         case ID_HOTKEY_DEAFEN: ToggleMuteShortcut(hotkeys::Action::Deafen); break;
         case ID_SHORTCUTS: OpenShortcuts(); break;
         case ID_MIC_ICON: SetMicIcon(!g_micIcon); break;
+        case ID_HEADSET_CONTROLS: g_headsetControls = !g_headsetControls; SaveBoolSetting(L"HeadsetControls", g_headsetControls); break;
         case ID_MIC_STRIP: SetMicInStrip(!g_micInStrip); break;
         case ID_TIERED_ALERTS: g_tieredAlerts = !g_tieredAlerts; SaveBoolSetting(L"TieredAlerts", g_tieredAlerts); break;
         case ID_SHORT_RUNTIME_ALERT: g_shortRuntimeAlert = !g_shortRuntimeAlert; SaveBoolSetting(L"ShortRuntimeAlert", g_shortRuntimeAlert); break;
@@ -2583,6 +2719,10 @@ void ShowMenu() {
                 ShellExecuteW(nullptr, L"open", kReleasesPage, nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd >= ID_FORGET_FIRST && cmd < ID_FORGET_FIRST + gone.size()) {
                 DeleteDevice(gone[cmd - ID_FORGET_FIRST]);
+            } else if (cmd >= ID_HSC_FIRST && cmd < ID_HSC_FIRST + HSC_MAX_DEVICES * headset_settings::kSlotCount) {
+                size_t index = (cmd - ID_HSC_FIRST) / headset_settings::kSlotCount;
+                if (index < hscFor.size() && hscFor[index])
+                    ApplyHeadsetSetting(keys[index], *hscFor[index], (int)((cmd - ID_HSC_FIRST) % headset_settings::kSlotCount));
             } else if (cmd >= ID_DEVICE_FIRST && cmd < ID_DEVICE_FIRST + keys.size() * DEV_STRIDE) {
                 size_t index = (cmd - ID_DEVICE_FIRST) / DEV_STRIDE;
                 std::wstring key = keys[index];
@@ -2920,6 +3060,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return TRUE;
+        case WM_HSC_RESULT:
+            OnHeadsetSettingResult((hsc::ApplyResult*)lp);
+            return 0;
         case WM_MIC_STATE:
             if (wp) audio_mute::Rebind();
             RefreshMic();
@@ -3301,6 +3444,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     LoadBindings();
     ApplyHotkeys(true);
     g_micIcon = LoadBoolSetting(L"MicTrayIcon", false);
+    g_headsetControls = LoadBoolSetting(L"HeadsetControls", false);
     g_micInStrip = LoadBoolSetting(L"MicInWidget", false);
     UpdateMicWatch();
     RefreshMic();

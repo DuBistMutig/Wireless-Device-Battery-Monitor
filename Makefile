@@ -216,6 +216,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/fastpair_stream_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/hotkey_model_test.cpp -o build/hotkey_model_test.exe
 	./build/hotkey_model_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/headset_settings_test.cpp -o build/headset_settings_test.exe
+	./build/headset_settings_test.exe
 
 test-update-core:
 	@mkdir -p build

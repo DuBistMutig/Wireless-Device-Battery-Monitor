@@ -439,3 +439,20 @@ Height on the taskbar =
 Centred = 
 Switch to the ring style when there is no room = 
 Install another version... = 
+
+# Headset settings through HeadsetControl (opt-in)
+Headset controls (HeadsetControl) = 
+Headset settings = 
+Lights = 
+Sidetone = 
+High = 
+Auto power-off = 
+Never = 
+Voice prompts = 
+Equalizer preset = 
+Preset {number} = 
+HeadsetControl lists no settings for this headset = 
+Ticks show the last choice made here = 
+HeadsetControl was not found. = 
+{setting} changed on {name}. = 
+Could not change {setting} on {name}: {error} = 
