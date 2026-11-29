@@ -5,6 +5,7 @@
 #include <audiopolicy.h>
 #include <endpointvolume.h>
 #include <mmdeviceapi.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 
 #include <atomic>
@@ -159,6 +160,25 @@ std::wstring Description(const std::wstring& path) {
     return desc;
 }
 
+// A packaged app's name as the Start menu shows it ("Media Player"), from its AppUserModelID.
+std::wstring PackagedAppName(HANDLE process) {
+    static const GUID kFolderApps = { 0x1e87508d, 0x89c2, 0x42f0, { 0x8a, 0x7e, 0x64, 0x5a, 0x0f, 0x50, 0xca, 0x58 } };
+    static const GUID kIidShellItem = { 0x43826d1e, 0xe718, 0x42ee, { 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe } };
+    wchar_t aumid[512];
+    UINT32 len = ARRAYSIZE(aumid);
+    if (GetApplicationUserModelId(process, &len, aumid) != ERROR_SUCCESS) return L"";
+    std::wstring name;
+    void* raw = nullptr;
+    if (SUCCEEDED(SHCreateItemInKnownFolder(kFolderApps, 0, aumid, kIidShellItem, &raw)) && raw) {
+        auto* item = static_cast<IShellItem*>(raw);
+        wchar_t* s = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &s)) && s) name = s;
+        CoTaskMemFree(s);
+        item->Release();
+    }
+    return name;
+}
+
 // The exe file name of a process whose full path can't be read (a service, a protected process).
 std::wstring ExeNameOf(DWORD pid) {
     std::wstring name;
@@ -275,11 +295,14 @@ struct Worker {
                 if (QueryFullProcessImageNameW(h, 0, path, &len)) i.exePath.assign(path, len);
                 wchar_t pf[256];
                 UINT32 pfLen = ARRAYSIZE(pf);
-                if (GetPackageFamilyName(h, &pfLen, pf) == ERROR_SUCCESS) i.packageFamily = pf;
+                if (GetPackageFamilyName(h, &pfLen, pf) == ERROR_SUCCESS) {
+                    i.packageFamily = pf;
+                    i.description = PackagedAppName(h);
+                }
                 CloseHandle(h);
             }
             if (i.exePath.empty()) i.exePath = ExeNameOf(pid);  // protected processes and services: at least the name
-            i.description = Description(i.exePath);
+            if (i.description.empty()) i.description = Description(i.exePath);
         }
         s.key = GroupKey(i);
     }

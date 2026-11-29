@@ -732,6 +732,9 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYDOWN: {
             const bool shift = GetKeyState(VK_SHIFT) < 0;
             if (wp == VK_ESCAPE) { Close(); return 0; }
+            // Only the keys it uses: the rest (volume and media keys among them) go on to Windows.
+            static const WPARAM used[] = { VK_UP, VK_DOWN, VK_TAB, VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT, VK_HOME, VK_END, VK_SPACE, VK_RETURN, 'M' };
+            if (std::find(std::begin(used), std::end(used), wp) == std::end(used)) break;
             int row = KeyRow();
             g_keyboard = true;
             if (row < 0) return 0;
