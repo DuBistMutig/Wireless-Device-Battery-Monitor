@@ -137,6 +137,12 @@ const XentaModel kXentaModels[] = {
     { 0x30, L"Delux M900 Pro", false },
     { 0x50, L"Delux M900 Pro", false },
     { 0x55, L"Attack Shark X11", false },
+    // X11 SE / Pro and the X8 family: model codes from BatteryTray's Xenta table (src/providers/xenta.rs).
+    { 0x07, L"Attack Shark X11 SE", false },
+    { 0xBE, L"Attack Shark X11 Pro", false },
+    { 0x02, L"Attack Shark X8 SE", false },
+    { 0x06, L"Attack Shark X8 Plus", false },
+    { 0x08, L"Attack Shark X8 Pro", false },
     { 0x4E, L"Attack Shark X3 Max", false },
     { 0xE5, L"Attack Shark V3 Pro", false },
     { 0x24, L"Attack Shark V6", false },
