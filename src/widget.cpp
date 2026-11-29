@@ -602,17 +602,6 @@ bool FarLeftX(HWND bar, int width, int& x) {
     return ok;
 }
 
-void ApplyTipTheme() {
-    if (!g_tip) return;
-    using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
-    static HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    static auto setTheme = ux ? (SetWindowThemeFn)GetProcAddress(ux, "SetWindowTheme") : nullptr;
-    if (setTheme) {
-        setTheme(g_tip, g_light ? L"Explorer" : L"DarkMode_Explorer", nullptr);
-        SendMessageW(g_tip, WM_THEMECHANGED, 0, 0);
-    }
-}
-
 wchar_t Glyph(DeviceKind k, bool bluetooth) {
     switch (k) {
         case DeviceKind::Headset:  return 0xE7F6;  // Headphone
@@ -699,6 +688,54 @@ Mask RenderMask(const std::wstring& s, HFONT font, bool darkOnLight) {
 }
 
 struct Rgb { int r, g, b; };
+
+// The taskbar's colour while "Show accent colour on Start and taskbar" is on (false when it is off): the
+// shade Windows keeps for Start and the taskbar, so the hover card and tooltip can match the bar like the
+// notification area's flyouts do. Read on use, so it follows the setting without a restart.
+bool TaskbarAccent(Rgb& c) {
+    DWORD v = 0, sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"ColorPrevalence", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS || !v)
+        return false;
+    const wchar_t* accent = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, accent, L"StartColorMenu", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS) {
+        c = { GetRValue(v), GetGValue(v), GetBValue(v) };  // stored as 0xAABBGGRR
+        return true;
+    }
+    BYTE pal[32]{};
+    sz = sizeof(pal);
+    if (RegGetValueW(HKEY_CURRENT_USER, accent, L"AccentPalette", RRF_RT_REG_BINARY, nullptr, pal, &sz) == ERROR_SUCCESS && sz >= 20) {
+        c = { pal[16], pal[17], pal[18] };  // the first dark shade of the accent
+        return true;
+    }
+    return false;
+}
+bool IsBright(Rgb c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 150; }
+Rgb Mix(Rgb a, Rgb b, int pctB) {
+    return { a.r + (b.r - a.r) * pctB / 100, a.g + (b.g - a.g) * pctB / 100, a.b + (b.b - a.b) * pctB / 100 };
+}
+
+// The plain tooltip (hover card off): the theme's light / dark look, or the taskbar's accent colour with
+// readable text while that is shown on the taskbar (themed tooltips ignore custom colours, so the theme is
+// dropped for that).
+void ApplyTipTheme() {
+    if (!g_tip) return;
+    using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
+    static HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static auto setTheme = ux ? (SetWindowThemeFn)GetProcAddress(ux, "SetWindowTheme") : nullptr;
+    if (!setTheme) return;
+    Rgb bg;
+    if (TaskbarAccent(bg)) {
+        Rgb fg = IsBright(bg) ? Rgb{ 27, 27, 27 } : Rgb{ 255, 255, 255 };
+        setTheme(g_tip, L"", L"");
+        SendMessageW(g_tip, TTM_SETTIPBKCOLOR, RGB(bg.r, bg.g, bg.b), 0);
+        SendMessageW(g_tip, TTM_SETTIPTEXTCOLOR, RGB(fg.r, fg.g, fg.b), 0);
+    } else {
+        setTheme(g_tip, g_light ? L"Explorer" : L"DarkMode_Explorer", nullptr);
+    }
+    SendMessageW(g_tip, WM_THEMECHANGED, 0, 0);
+}
 
 struct Canvas {
     int w, h;
@@ -855,9 +892,18 @@ std::vector<Piece> Layout(int barW, int barH, int& width, int& height, const std
             Piece arcPiece{ std::move(arc), it.charging ? charge : it.low || it.alert ? red : fg, a, 0 };
             arcPiece.anchor = base;
             out.push_back(std::move(arcPiece));
-            Rgb own = it.color >= 0 ? Rgb{ (BYTE)(it.color >> 16), (BYTE)(it.color >> 8), (BYTE)it.color } : fg;
+            // Same colour rules as the normal layout: the device's own colour, else its brand colour (only set
+            // while brand colours are on), else the plain foreground. Brand colours keep their glow here too.
+            BrandColor rbc = AccentColor(it.accent, g_light);
+            Rgb own = it.color >= 0 ? Rgb{ (BYTE)(it.color >> 16), (BYTE)(it.color >> 8), (BYTE)it.color }
+                    : it.accent != Accent::None ? Rgb{ rbc.r, rbc.g, rbc.b } : fg;
             Piece glyph{ RenderMask(std::wstring(1, ItemGlyph(it)), ringIcons, g_light), it.alert ? red : own, a, 0 };
-            ImagePiece(it, Px(14), glyph.m, glyph.rgba);
+            bool image = ImagePiece(it, Px(14), glyph.m, glyph.rgba);
+            if ((it.glow || (it.accent != Accent::None && it.color < 0)) && !image && !it.dim) {
+                glyph.haloR = Px(2);
+                glyph.halo = Halo(glyph.m, glyph.haloR);
+                glyph.haloAlpha = g_light ? 60 : 140;
+            }
             glyph.anchor = base;
             glyph.bx = (d - glyph.m.w) / 2;
             glyph.by = (d - glyph.m.h) / 2;
@@ -1056,6 +1102,10 @@ bool PaintStrip(HWND wnd, HWND taskbar, bool hover, SIZE& size, std::vector<RECT
                         cv.Blend(xs[i] + xx, yy, xx < fill ? p.barColor : track, xx < fill ? p.alpha : 45 * p.alpha / 255);
             }
             if (!fixed) x += p.m.w + p.gapAfter;
+        } else if (p.haloR) {  // ring style's icon inside its ring, with the brand glow
+            xs[i] = xs[p.anchor] + p.bx;
+            ys[i] = ys[p.anchor] + p.by;
+            cv.Draw(p.halo, xs[i] - p.haloR, ys[i] - p.haloR, p.color, p.haloAlpha * p.alpha / 255);
         } else {  // caption: one-pixel outline in the taskbar's colour so it reads over the icon's lines
             xs[i] = xs[p.anchor] + p.bx;
             ys[i] = ys[p.anchor] + p.by;
@@ -1202,6 +1252,8 @@ void HideMirror(Mirror& m) {
 // The window's own visible flag (IsWindowVisible() is also false while the taskbar itself is hidden).
 bool Shown(HWND w) { return (GetWindowLongW(w, GWL_STYLE) & WS_VISIBLE) != 0; }
 
+bool IsDisplayFusionTaskbar(HWND w);
+
 // Places a mirror left of its taskbar's clock (and left of the Widgets button if present), or hides it
 // when that spot is unknown or taken by task buttons: never guess and cover something.
 // On a vertical (left / right) taskbar the same happens along the bar's length: the mirror sits above
@@ -1285,6 +1337,11 @@ void PositionMirror(Mirror& m) {
         Lo(tr, v) > Lo(bar, v) && Hi(tr, v) <= Hi(bar, v) && Hi(tr, v) > Lo(tr, v) &&
         Hi(tr, !v) > Lo(bar, !v) && Lo(tr, !v) < Hi(bar, !v)) {
         right = Lo(tr, v);
+        known = true;
+    } else if (IsDisplayFusionTaskbar(m.bar)) {
+        // DisplayFusion draws its buttons and clock itself (no child windows to measure): stay clear of the
+        // clock and "show desktop" area at the end of the bar (the SecondaryTaskbarOffset value fine-tunes it).
+        right = Hi(bar, v) - Px(v ? 72 : 96);
         known = true;
     } else if (!IsXamlTaskbar(m.bar)) {  // Windows 10: the clock is a real child window (absent when it is turned off)
         HWND clock = FindWindowExW(m.bar, nullptr, L"ClockButton", nullptr);
@@ -1371,11 +1428,51 @@ void SetMeasureMirrors(bool on) {
     if (changed && on && g_wbWake) SetEvent(g_wbWake);  // measure the new taskbar now, not in 5 s
 }
 
+// DisplayFusion (opt-in, untested without DisplayFusion): its own taskbars on the other monitors are top-level
+// windows of class "DFTaskbar:<GUID>" (a new GUID each time DisplayFusion starts; its start button is
+// "DFTaskbarStartButtonV2:<GUID>") in DisplayFusion.exe, docked to the monitor's edge as app bars.
+bool g_displayFusion = false;
+
+bool IsDisplayFusionTaskbar(HWND w) {
+    wchar_t cls[64] = {};
+    if (!GetClassNameW(w, cls, ARRAYSIZE(cls)) || wcsncmp(cls, L"DFTaskbar:", 10)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!p) return false;
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = MAX_PATH;
+    bool ok = QueryFullProcessImageNameW(p, 0, path, &n);
+    CloseHandle(p);
+    if (!ok) return false;
+    const wchar_t* exe = wcsrchr(path, L'\\');
+    return !_wcsicmp(exe ? exe + 1 : path, L"DisplayFusion.exe");
+}
+
+// DisplayFusion's visible taskbars. Only looked for while that option is on (or `always`, for the menu).
+std::vector<HWND> DisplayFusionTaskbars(bool always = false) {
+    std::vector<HWND> out;
+    if (!g_displayFusion && !always) return out;
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        if (IsWindowVisible(w) && IsDisplayFusionTaskbar(w)) reinterpret_cast<std::vector<HWND>*>(lp)->push_back(w);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+
 std::vector<HWND> SecondaryTaskbars() {
     std::vector<HWND> out;
     for (HWND t = FindWindowExW(nullptr, nullptr, L"Shell_SecondaryTrayWnd", nullptr); t;
          t = FindWindowExW(nullptr, t, L"Shell_SecondaryTrayWnd", nullptr)) {
         if (IsWindowVisible(t)) out.push_back(t);  // horizontal or vertical: PositionMirror handles both
+    }
+    // DisplayFusion's taskbars count as secondary ones, except on a monitor that already has a Windows taskbar
+    // (the main one, or Windows' own secondary taskbar left on), so no monitor gets two strips.
+    for (HWND d : DisplayFusionTaskbars()) {
+        HMONITOR mon = MonitorFromWindow(d, MONITOR_DEFAULTTONULL);
+        bool taken = !mon || (g_taskbar && MonitorFromWindow(g_taskbar, MONITOR_DEFAULTTONULL) == mon);
+        for (HWND t : out) taken |= MonitorFromWindow(t, MONITOR_DEFAULTTONULL) == mon;
+        if (!taken) out.push_back(d);
     }
     return out;
 }
@@ -1601,14 +1698,19 @@ void ShowCard(HWND strip, int item) {
     HWND bar = GetParent(strip);
     g_dpiBar = bar;  // Px() at the DPI of the monitor the strip is on
 
-    Rgb bg = g_light ? Rgb{ 249, 249, 249 } : Rgb{ 44, 44, 44 };
-    Rgb border = g_light ? Rgb{ 222, 222, 222 } : Rgb{ 66, 66, 66 };
-    Rgb fg = g_light ? Rgb{ 27, 27, 27 } : Rgb{ 242, 242, 242 };
-    Rgb sub = g_light ? Rgb{ 96, 96, 96 } : Rgb{ 170, 170, 170 };
-    Rgb track = g_light ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 };
-    Rgb red = g_light ? Rgb{ 196, 30, 40 } : Rgb{ 255, 90, 90 };
-    Rgb charge = g_light ? Rgb{ 0, 120, 212 } : Rgb{ 96, 205, 255 };
-    Rgb green = g_light ? Rgb{ 16, 124, 16 } : Rgb{ 108, 203, 95 };
+    // With the accent colour shown on the taskbar the card takes that colour, like the notification area's
+    // flyouts; its text and marks are then light or dark by how bright the accent is.
+    Rgb accentBg;
+    const bool accented = TaskbarAccent(accentBg);
+    const bool light = accented ? IsBright(accentBg) : g_light;
+    Rgb fg = light ? Rgb{ 27, 27, 27 } : Rgb{ 242, 242, 242 };
+    Rgb bg = accented ? accentBg : light ? Rgb{ 249, 249, 249 } : Rgb{ 44, 44, 44 };
+    Rgb border = accented ? Mix(accentBg, fg, 22) : light ? Rgb{ 222, 222, 222 } : Rgb{ 66, 66, 66 };
+    Rgb sub = accented ? Mix(fg, accentBg, 30) : light ? Rgb{ 96, 96, 96 } : Rgb{ 170, 170, 170 };
+    Rgb track = light ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 };
+    Rgb red = light ? Rgb{ 196, 30, 40 } : Rgb{ 255, 90, 90 };
+    Rgb charge = light ? Rgb{ 0, 120, 212 } : Rgb{ 96, 205, 255 };
+    Rgb green = light ? Rgb{ 16, 124, 16 } : Rgb{ 108, 203, 95 };
     HFONT icons = MakeFont(Px(18), FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets");
     HFONT title = MakeFont(Px(14), FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
     HFONT big = MakeFont(Px(28), FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
@@ -1660,7 +1762,7 @@ void ShowCard(HWND strip, int item) {
         pct = it.percent;
         barAlpha = it.dim ? 150 : 255;  // asleep / last known value: same colours, a little faded
         barColor = it.low ? red : it.charging ? charge : it.full ? green
-                 : it.accent != Accent::None ? Rgb{ AccentColor(it.accent, g_light).r, AccentColor(it.accent, g_light).g, AccentColor(it.accent, g_light).b }
+                 : it.accent != Accent::None ? Rgb{ AccentColor(it.accent, light).r, AccentColor(it.accent, light).g, AccentColor(it.accent, light).b }
                  : green;
         barY = y;
         y += Px(6) + Px(12);
@@ -1694,7 +1796,7 @@ void ShowCard(HWND strip, int item) {
         y += pad - Px(2);
         // the icon goes first, drawn in the device's colour like the strip
         lines.insert(lines.begin(), Line{ std::move(glyph), it.accent != Accent::None
-                                              ? Rgb{ AccentColor(it.accent, g_light).r, AccentColor(it.accent, g_light).g, AccentColor(it.accent, g_light).b }
+                                              ? Rgb{ AccentColor(it.accent, light).r, AccentColor(it.accent, light).g, AccentColor(it.accent, light).b }
                                               : fg, pad, glyphY });
     }
     W = std::min(W, maxW);
@@ -1710,7 +1812,7 @@ void ShowCard(HWND strip, int item) {
     FillRound(cv, 1, 1, W - 2, H - 2, std::max(1, radius - 1), bg, 255);
     if (barY >= 0) {
         int bw = W - 2 * pad, bh = Px(6);
-        FillRound(cv, pad, barY, bw, bh, bh / 2, track, g_light ? 28 : 40);
+        FillRound(cv, pad, barY, bw, bh, bh / 2, track, light ? 28 : 40);
         if (pct > 0) FillRound(cv, pad, barY, std::max(bh, bw * std::min(pct, 100) / 100), bh, bh / 2, barColor, barAlpha);
     }
     if (chartY >= 0) {
@@ -1725,9 +1827,9 @@ void ShowCard(HWND strip, int item) {
         };
         auto Y = [&](double p) { return chartY + (100.0 - std::max(0.0, std::min(p, 100.0))) / 100.0 * (ch - 1); };
         for (int yy : { chartY, chartY + ch / 2, chartY + ch - 1 })  // faint 100% / 50% / 0% guides
-            for (int xx = cx; xx < cx + cw; xx++) cv.Blend(xx, yy, track, g_light ? 18 : 24);
+            for (int xx = cx; xx < cx + cw; xx++) cv.Blend(xx, yy, track, light ? 18 : 24);
         const int nowX = (int)std::lround(X(0));
-        for (int yy = chartY; yy < chartY + ch; yy += 3) cv.Blend(nowX, yy, track, g_light ? 50 : 70);  // "now"
+        for (int yy = chartY; yy < chartY + ch; yy += 3) cv.Blend(nowX, yy, track, light ? 50 : 70);  // "now"
         auto dot = [&](double fx, double fy, int alpha) {  // anti-aliased point, for 2 px lines
             int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
             double ax = fx - x0, ay = fy - y0;
@@ -1740,7 +1842,7 @@ void ShowCard(HWND strip, int item) {
             if (area)
                 for (int xx = (int)std::ceil(x1); xx <= (int)std::floor(x2); xx++) {
                     double k = x2 > x1 ? (xx - x1) / (x2 - x1) : 0;
-                    for (int yy = (int)std::ceil(y1 + (y2 - y1) * k); yy < chartY + ch; yy++) cv.Blend(xx, yy, barColor, g_light ? 30 : 40);
+                    for (int yy = (int)std::ceil(y1 + (y2 - y1) * k); yy < chartY + ch; yy++) cv.Blend(xx, yy, barColor, light ? 30 : 40);
                 }
             double len = std::max(1.0, std::hypot(x2 - x1, y2 - y1));
             for (double s = 0; s <= len; s += 0.25) {
@@ -2161,6 +2263,11 @@ void SetLightTheme(bool light) {
     if (g_cardItem != -1 && g_cardStrip && IsWindow(g_cardStrip)) ShowCard(g_cardStrip, g_cardItem);
 }
 
+void RefreshAccent() {
+    ApplyTipTheme();
+    if (g_cardItem != -1 && g_cardStrip && IsWindow(g_cardStrip)) ShowCard(g_cardStrip, g_cardItem);
+}
+
 void SetBackground(bool on) {
     g_background = on;
     PaintAll();
@@ -2268,6 +2375,14 @@ void SetMonitorChoice(const std::wstring& choice) {
     if (g_wnd) Reposition();
 }
 
+void SetDisplayFusionTaskbars(bool on) {
+    g_displayFusion = on;
+    SyncMirrors();
+    if (g_wnd) Reposition();
+}
+
+bool DisplayFusionRunning() { return !DisplayFusionTaskbars(true).empty(); }
+
 int FindMonitor(const std::vector<std::wstring>& ids, const std::wstring& choice) {
     for (size_t i = 0; i < ids.size(); i++)
         if (ids[i] == choice) return (int)i;
@@ -2341,7 +2456,8 @@ std::wstring MonitorIdAt(POINT pt) {
     HWND under = GetAncestor(WindowFromPoint(pt), GA_ROOT);
     wchar_t cls[32] = {};
     if (!under || !GetClassNameW(under, cls, ARRAYSIZE(cls))) return L"";
-    if (wcscmp(cls, L"Shell_TrayWnd") && wcscmp(cls, L"Shell_SecondaryTrayWnd")) return L"";
+    if (wcscmp(cls, L"Shell_TrayWnd") && wcscmp(cls, L"Shell_SecondaryTrayWnd") && !(g_displayFusion && IsDisplayFusionTaskbar(under)))
+        return L"";
     return MonitorId(under);
 }
 

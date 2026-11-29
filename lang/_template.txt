@@ -122,6 +122,7 @@ Main monitor only =
 {monitor} only = 
 Chosen monitor (not connected, shown on main) = 
 Show the widget on = 
+Also on DisplayFusion taskbars = 
 Brand colors (Razer green, Logitech blue, ...) = 
 Automatic (Windows language) = 
 Add your own language... = 
