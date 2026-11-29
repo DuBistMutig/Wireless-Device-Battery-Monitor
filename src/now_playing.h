@@ -1,9 +1,15 @@
 #pragma once
-// "Now playing" on the taskbar (menu option, off by default): a strip just left of the battery strip (or of the
-// notification area in tray-icon mode) with the cover art, the title and the artist (or the source app) of
-// whatever Windows says is playing, and previous / play-pause / next buttons. A button the source does not
-// offer is greyed out. The strip hides when nothing is playing; on a left / right or right-to-left taskbar it
-// stays hidden.
+// "Now playing" (menu option, off by default): the cover art, the title and the artist (or the source app) of
+// whatever Windows says is playing, with previous / play-pause / next buttons. A button the source does not
+// offer is greyed out, and the strip hides when nothing is playing.
+//
+// Where it goes ("Now Playing position" submenu, saved in Software\WirelessBattery):
+//  * on a taskbar: next to the battery levels (default), at the left end, right after the taskbar apps, or
+//    centred in the free space; on the main taskbar, one other monitor's taskbar, or every taskbar. On a left /
+//    right taskbar it becomes a narrow column (art and buttons). It never covers the battery strip, the task
+//    buttons or other widgets: with no room at its spot it hides until there is;
+//  * floating on the desktop: a small always-on-top window, dragged by its art or empty area to any monitor,
+//    with "Lock position" and "Reset position".
 #include <windows.h>
 
 namespace now_playing {
@@ -13,5 +19,12 @@ void Enable(HINSTANCE inst, bool lightTheme, bool announce);
 void Disable();
 bool Enabled();
 void SetLightTheme(bool light);
+
+// The "Now Playing position" submenu, added to `parent` (after "Show what is playing on the taskbar"). Its
+// commands are firstId .. firstId + kMenuIds - 1; pass them to Command().
+constexpr UINT kMenuIds = 64;
+void AddMenu(HMENU parent, UINT firstId);
+// Handles a command from that submenu (true), or returns false for any other command.
+bool Command(UINT cmd);
 
 }  // namespace now_playing

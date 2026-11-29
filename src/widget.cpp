@@ -306,6 +306,9 @@ struct Span {
     int clockRight = 0;
     bool hasRtlTasks = false;
     int rtlTasksLeft = 0;
+    // Everything from Start to the last task button, along the bar (any direction), for ReadTaskbar().
+    bool hasApps = false;
+    int appsLo = 0, appsHi = 0;
 };
 
 bool IsVertical(const RECT& r) { return r.bottom - r.top > r.right - r.left; }
@@ -315,6 +318,7 @@ int Hi(const RECT& r, bool vertical) { return vertical ? r.bottom : r.right; }
 std::vector<Span> g_spans;   // guarded by g_wbLock
 bool g_wbMirrors;            // guarded by g_wbLock: measure secondary taskbars too
 bool g_wbFarLeft;            // guarded by g_wbLock: measure the primary taskbar too (far-left spot)
+std::vector<HWND> g_wbExtra; // guarded by g_wbLock: taskbars another strip sits on (widget::MeasureTaskbars)
 
 IUIAutomationCondition* StringCondition(IUIAutomation* uia, PROPERTYID prop, const wchar_t* value) {
     VARIANT v;
@@ -379,6 +383,9 @@ Span MeasureSpan(IUIAutomation* uia, HWND bar) {
                         s.firstLeft = r.left;
                         s.hasFirst = true;
                     }
+                    s.appsLo = s.hasApps ? std::min(s.appsLo, Lo(r, v)) : Lo(r, v);
+                    s.appsHi = s.hasApps ? std::max(s.appsHi, Hi(r, v)) : Hi(r, v);
+                    s.hasApps = true;
                     if ((!s.hasClock || Hi(r, v) <= s.clockLeft) && (!s.hasWidgets || Hi(r, v) <= Lo(s.widgets, v)) &&
                         (!s.hasTasks || Hi(r, v) > s.tasksRight)) {
                         s.tasksRight = Hi(r, v);
@@ -399,9 +406,14 @@ Span MeasureSpan(IUIAutomation* uia, HWND bar) {
         IUIAutomationElement* el = nullptr;
         RECT r{};
         if (SUCCEEDED(root->FindFirst(TreeScope_Descendants, start, &el)) && el &&
-            SUCCEEDED(el->get_CurrentBoundingRectangle(&r)) && inBar(r) && (!s.hasFirst || r.left < s.firstLeft)) {
-            s.firstLeft = r.left;
-            s.hasFirst = true;
+            SUCCEEDED(el->get_CurrentBoundingRectangle(&r)) && inBar(r)) {
+            if (!s.hasFirst || r.left < s.firstLeft) {
+                s.firstLeft = r.left;
+                s.hasFirst = true;
+            }
+            s.appsLo = s.hasApps ? std::min(s.appsLo, Lo(r, v)) : Lo(r, v);
+            s.appsHi = s.hasApps ? std::max(s.appsHi, Hi(r, v)) : Hi(r, v);
+            s.hasApps = true;
         }
         if (el) el->Release();
         start->Release();
@@ -481,15 +493,24 @@ DWORD WINAPI WidgetsButtonThread(LPVOID) {
     IUIAutomationElement* btn = nullptr;
     HWND btnBar = nullptr;
     bool column = false;  // vertical XAML taskbar: its task buttons come and go, so look more often
+    bool extra = false;   // another strip (Now Playing) wants taskbars measured
     for (;;) {
-        // No widget (tray-icon mode): sleep until one.
-        WaitForSingleObject(g_wbWake, btnBar ? (column ? 1500 : 5000) : INFINITE);
+        // No widget (tray-icon mode) and nothing else to measure: sleep until there is.
+        DWORD wait = btnBar ? (column ? 1500 : 5000) : INFINITE;
+        if (extra) wait = std::min<DWORD>(wait, 2000);  // its spot depends on task buttons that come and go
+        WaitForSingleObject(g_wbWake, wait);
         AcquireSRWLockShared(&g_wbLock);
         HWND bar = g_wbTaskbar;
         ReleaseSRWLockShared(&g_wbLock);
         if (btn && bar != btnBar) { btn->Release(); btn = nullptr; }
         btnBar = bar;
         RECT r{};
+        AcquireSRWLockShared(&g_wbLock);
+        std::vector<HWND> extraBars = g_wbExtra;
+        ReleaseSRWLockShared(&g_wbLock);
+        extra = !extraBars.empty();
+        if (!uia && extra)
+            CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)&uia);
         if (bar && IsWindow(bar)) {
             if (!uia)
                 CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)&uia);
@@ -522,6 +543,10 @@ DWORD WINAPI WidgetsButtonThread(LPVOID) {
             for (HWND t = FindWindowExW(nullptr, nullptr, L"Shell_SecondaryTrayWnd", nullptr); t;
                  t = FindWindowExW(nullptr, t, L"Shell_SecondaryTrayWnd", nullptr))
                 if (IsXamlTaskbar(t)) spans.push_back(MeasureSpan(uia, t));  // Windows 10 bars have real child windows
+        for (HWND t : extraBars)
+            if (uia && IsWindow(t) && IsXamlTaskbar(t) &&
+                std::none_of(spans.begin(), spans.end(), [t](const Span& s) { return s.bar == t; }))
+                spans.push_back(MeasureSpan(uia, t));
         Column col;
         column = bar && uia && IsWindow(bar) && IsVerticalBar(bar) && IsXamlTaskbar(bar);
         if (column) col = MeasureColumn(uia, bar);
@@ -539,15 +564,18 @@ DWORD WINAPI WidgetsButtonThread(LPVOID) {
 // Points the lookup thread at `taskbar` (null to idle it), starting the thread on first use.
 // The last rectangle is kept for its taskbar, so switching from tray-icon back to taskbar mode on the
 // same taskbar steps past the Widgets button straight away instead of after the next lookup.
+void StartLookupThread() {
+    if (g_wbWake) return;
+    g_wbWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE t = g_wbWake ? CreateThread(nullptr, 0, WidgetsButtonThread, nullptr, 0, nullptr) : nullptr;
+    if (t) CloseHandle(t);
+}
+
 void WatchWidgetsButton(HWND taskbar) {
     AcquireSRWLockExclusive(&g_wbLock);
     g_wbTaskbar = taskbar;
     ReleaseSRWLockExclusive(&g_wbLock);
-    if (!g_wbWake) {
-        g_wbWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        HANDLE t = g_wbWake ? CreateThread(nullptr, 0, WidgetsButtonThread, nullptr, 0, nullptr) : nullptr;
-        if (t) CloseHandle(t);
-    }
+    StartLookupThread();
     if (g_wbWake) SetEvent(g_wbWake);
 }
 
@@ -1481,16 +1509,16 @@ std::vector<HWND> SecondaryTaskbars() {
 // Called from Reposition() about once a second; with one monitor it is a single FindWindowEx call.
 // A monitor's lasting identity: its device interface name, which survives reboots, Explorer restarts and
 // Windows renumbering the displays (falls back to "\\.\DISPLAYn").
-std::wstring MonitorId(HWND bar) {
+std::wstring MonitorId(HMONITOR mon) {
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof(mi);
-    HMONITOR mon = MonitorFromWindow(bar, MONITOR_DEFAULTTONULL);
     if (!mon || !GetMonitorInfoW(mon, &mi)) return L"";
     DISPLAY_DEVICEW dd{};
     dd.cb = sizeof(dd);
     if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, EDD_GET_DEVICE_INTERFACE_NAME) && dd.DeviceID[0]) return dd.DeviceID;
     return mi.szDevice;
 }
+std::wstring MonitorId(HWND bar) { return MonitorId(MonitorFromWindow(bar, MONITOR_DEFAULTTONULL)); }
 
 // The model part of a monitor id: "AUO7EAD" in \\?\DISPLAY#AUO7EAD#4&300ab7d&0&UID8388688#{...}.
 // A laptop panel gets a different instance path when a MUX / Advanced Optimus switch moves it between the
@@ -2410,17 +2438,17 @@ std::vector<MonitorOption> OtherMonitors() {
 // against it, so the strips sit side by side. A window already sitting next to the edge keeps its spot
 // and the strip goes beside it. If another app does the same, the first of the two to re-position takes
 // the outer spot and the other one then stays put, so they settle within a second.
-int StepPastOtherWidgets(int edge, const RECT& bar, bool vertical, bool rtl) {
-    if (!g_makeRoom || !g_wnd) return edge;
+// Other apps' small widgets on `taskbar` (screen rectangles): the taskbar's own child windows, and (from PR
+// #1970) top-level windows of other apps that float over the taskbar, lying entirely inside it (e.g. a monitor
+// gadget docked onto the taskbar). Neither Explorer's windows nor our own count.
+std::vector<RECT> OtherAppWidgets(HWND taskbar, const RECT& bar, bool vertical) {
     DWORD explorer = 0, pid = 0;
-    GetWindowThreadProcessId(g_taskbar, &explorer);
+    GetWindowThreadProcessId(taskbar, &explorer);
     const DWORD self = GetCurrentProcessId();
     const LONG span = vertical ? bar.bottom - bar.top : bar.right - bar.left;
-    // Candidates: the taskbar's own child windows, and (from PR #1970) top-level windows of other apps that
-    // float over the taskbar, lying entirely inside it (e.g. a monitor gadget docked onto the taskbar).
     std::vector<RECT> others;
     auto consider = [&](HWND c, bool topLevel) {
-        if (c == g_wnd || !IsWindowVisible(c)) return;
+        if (!IsWindowVisible(c)) return;
         GetWindowThreadProcessId(c, &pid);
         RECT r;
         if (pid == explorer || pid == self || !GetWindowRect(c, &r) || r.right <= r.left || r.bottom <= r.top) return;
@@ -2431,8 +2459,14 @@ int StepPastOtherWidgets(int edge, const RECT& bar, bool vertical, bool rtl) {
         if ((vertical ? r.bottom - r.top : r.right - r.left) > span / 3) return;  // not a small widget
         others.push_back(r);
     };
-    for (HWND c = GetWindow(g_taskbar, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) consider(c, false);
+    for (HWND c = GetWindow(taskbar, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) consider(c, false);
     for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) consider(w, true);
+    return others;
+}
+
+int StepPastOtherWidgets(int edge, const RECT& bar, bool vertical, bool rtl) {
+    if (!g_makeRoom || !g_wnd) return edge;
+    std::vector<RECT> others = OtherAppWidgets(g_taskbar, bar, vertical);
     for (int pass = 0; pass < 8; pass++) {
         bool moved = false;
         for (const RECT& r : others) {
@@ -2695,6 +2729,92 @@ bool Reposition() {
     g_lastW = g_size.cx;
     g_lastLeft = left;
     SetWindowPos(g_wnd, HWND_TOP, left, 0, g_size.cx, g_size.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    return true;
+}
+
+// ---- for other strips on the taskbar (the Now Playing strip) ----------------------------------------------------
+
+void MeasureTaskbars(const std::vector<HWND>& bars) {
+    AcquireSRWLockExclusive(&g_wbLock);
+    bool changed = g_wbExtra != bars;
+    g_wbExtra = bars;
+    ReleaseSRWLockExclusive(&g_wbLock);
+    if (!bars.empty()) StartLookupThread();
+    if (changed && g_wbWake) SetEvent(g_wbWake);  // measure the new taskbars now, not in a few seconds
+}
+
+bool ReadTaskbar(HWND bar, strip_place::Taskbar& out) {
+    RECT br{};
+    if (!bar || !IsWindow(bar) || !IsWindowVisible(bar) || !GetWindowRect(bar, &br) || br.right <= br.left || br.bottom <= br.top)
+        return false;
+    auto conv = [](const RECT& r) { return strip_place::Rect{ r.left, r.top, r.right, r.bottom }; };
+    out = strip_place::Taskbar{};
+    out.bar = conv(br);
+    const bool v = out.vertical = IsVertical(br);
+    out.rtl = !v && (GetWindowLongW(bar, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
+    // The far end of the bar from `at` on (the clock / notification area and everything after it).
+    auto trayFrom = [&](int at) {
+        out.hasTray = true;
+        out.tray = v ? strip_place::Rect{ br.left, at, br.right, br.bottom }
+                 : out.rtl ? strip_place::Rect{ br.left, br.top, at, br.bottom } : strip_place::Rect{ at, br.top, br.right, br.bottom };
+    };
+    const UINT dpi = GetDpiForWindow(bar);
+    const int endInset = MulDiv(8, dpi ? (int)dpi : 96, 96);
+    const int barEnd = v ? br.bottom - endInset : out.rtl ? br.left + endInset : br.right - endInset;
+    // The notification area: a real window on the main taskbar (and on StartAllBack's secondary ones).
+    HWND tray = FindWindowExW(bar, nullptr, L"TrayNotifyWnd", nullptr);
+    RECT tr{};
+    if (tray && IsWindowVisible(tray) && GetWindowRect(tray, &tr) && tr.right > tr.left && tr.bottom > tr.top) {
+        out.hasTray = true;
+        out.tray = conv(tr);
+    } else if (!IsXamlTaskbar(bar)) {  // Windows 10 secondary taskbar: the clock is a child window (absent when off)
+        HWND clock = FindWindowExW(bar, nullptr, L"ClockButton", nullptr);
+        RECT cr{};
+        trayFrom(clock && IsWindowVisible(clock) && GetWindowRect(clock, &cr) ? (v ? cr.top : out.rtl ? cr.right : cr.left) : barEnd);
+    }
+    // Windows 11 keeps its buttons in XAML: the lookup thread's last UI Automation reading (none on Windows 10,
+    // where the task buttons are not known and "after the apps" falls back to next to the levels).
+    AcquireSRWLockShared(&g_wbLock);
+    for (const auto& s : g_spans)
+        if (s.bar == bar && s.measured) {
+            if (!out.hasTray) trayFrom(!s.hasClock ? barEnd : out.rtl ? s.clockRight : s.clockLeft);
+            if (s.hasApps) {
+                out.hasApps = true;
+                out.apps = v ? strip_place::Rect{ br.left, s.appsLo, br.right, s.appsHi } : strip_place::Rect{ s.appsLo, br.top, s.appsHi, br.bottom };
+            }
+            if (s.hasWidgets) out.others.push_back(conv(s.widgets));
+        }
+    ReleaseSRWLockShared(&g_wbLock);
+    if (bar == g_taskbar) {
+        RECT wb = WidgetsButtonRect();
+        if (wb.right > wb.left) out.others.push_back(conv(wb));
+    }
+    // Windows 10 News and Interests / weather, next to the tray.
+    for (const wchar_t* cls : { L"ShellFeedsTaskbarViewWindow", L"DynamicContent2" }) {
+        HWND feeds = FindWindowExW(bar, nullptr, cls, nullptr);
+        RECT fr{};
+        if (feeds && IsWindowVisible(feeds) && GetWindowRect(feeds, &fr) && fr.right > fr.left) out.others.push_back(conv(fr));
+    }
+    // The battery strip (or its copy on this monitor's taskbar), and other apps' widgets while "Make room" is on.
+    for (HWND c = FindWindowExW(bar, nullptr, kClass, nullptr); c; c = FindWindowExW(bar, c, kClass, nullptr)) {
+        RECT r{};
+        if (IsWindowVisible(c) && GetWindowRect(c, &r) && r.right > r.left) out.others.push_back(conv(r));
+    }
+    if (g_makeRoom)
+        for (const RECT& r : OtherAppWidgets(bar, br, v)) out.others.push_back(conv(r));
+    return true;
+}
+
+std::vector<HWND> OtherTaskbars() { return SecondaryTaskbars(); }
+
+std::wstring MonitorIdOf(HMONITOR mon) { return MonitorId(mon); }
+
+std::wstring TaskbarMonitorId(HWND bar) { return MonitorId(bar); }
+
+bool AccentColor(COLORREF& c) {
+    Rgb rgb{};
+    if (!TaskbarAccent(rgb)) return false;
+    c = RGB(rgb.r, rgb.g, rgb.b);
     return true;
 }
 

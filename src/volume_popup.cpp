@@ -546,7 +546,11 @@ void Render() {
     // Position: at the clock's corner of the work area (beside / above / below the taskbar), or by the anchor.
     const RECT& work = mi.rcWork;
     int x, top;
-    if (g_single) {
+    if (g_single && (g_anchor.right <= work.left || g_anchor.left >= work.right)) {
+        // a button on a left / right taskbar: beside the taskbar, level with the button
+        x = g_anchor.right <= work.left ? work.left + Px(8) : work.right - Px(8) - W;
+        top = (g_anchor.top + g_anchor.bottom) / 2 - H / 2;
+    } else if (g_single) {
         x = (g_anchor.left + g_anchor.right) / 2 - W / 2;
         bool below = (g_anchor.top + g_anchor.bottom) / 2 < (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2;
         top = below ? g_anchor.bottom + Px(8) : g_anchor.top - Px(8) - H;

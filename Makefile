@@ -62,6 +62,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/controller_idle_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/myfinder_layout_test.cpp -o build/myfinder_layout_test.exe
 	./build/myfinder_layout_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/strip_place_test.cpp -o build/strip_place_test.exe
+	./build/strip_place_test.exe
 	$(CXX) $(CXXFLAGS) -static tests/composition_hit_test.cpp -o build/composition_hit_test.exe $(LIBS)
 	./build/composition_hit_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/demo_history_test.cpp -o build/demo_history_test.exe

@@ -104,6 +104,7 @@ enum MenuId : UINT {
     ID_DEVICE_FIRST = 1000
 };
 constexpr UINT ID_NOW_PLAYING = 800;  // "Show what is playing on the taskbar" (Display settings)
+constexpr UINT ID_NOW_PLAYING_FIRST = 0xD000;  // "Now Playing position": now_playing::kMenuIds ids
 constexpr UINT ID_DISPLAYFUSION = 340;  // "Also on DisplayFusion taskbars" (in "Show the widget on")
 bool g_displayFusionBars = false;       // that option (off by default)
 enum DeviceCmd : UINT {
@@ -2610,6 +2611,7 @@ void ShowMenu() {
     AppendMenuW(display, MF_STRING | (g_dimSleeping ? MF_CHECKED : 0), ID_DIM_SLEEPING, T(L"Dim sleeping devices"));
     AppendMenuW(display, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(display, MF_STRING | (now_playing::Enabled() ? MF_CHECKED : 0), ID_NOW_PLAYING, T(L"Show what is playing on the taskbar"));
+    now_playing::AddMenu(display, ID_NOW_PLAYING_FIRST);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)display, T(L"Display settings"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -2832,6 +2834,7 @@ void ShowMenu() {
         case ID_AUTO_UPDATE: updates::ToggleAutomatic(); break;
         case ID_EXIT: DestroyWindow(g_hwnd); break;
         default:
+            if (now_playing::Command(cmd)) break;
             if (cmd >= ID_POSITION_FIRST && cmd < ID_POSITION_FIRST + ARRAYSIZE(POSITION_OFFSETS)) {
                 SetTaskbarOffset(POSITION_OFFSETS[cmd - ID_POSITION_FIRST]);
                 break;
