@@ -18,6 +18,11 @@ struct WidgetItem {
     bool low      = false;
     bool bluetooth = false;  // picks the Bluetooth icon when the device type is unknown
     bool wirelessLink = false;  // on a 2.4 GHz receiver: small wireless mark after the level (opt-in, PR #2277)
+    int link = 0;           // connection mark after the level (opt-in): 0 none, 1 2.4 GHz receiver, 2 Bluetooth, 3 USB cable
+    int color = -1;         // the device's own icon colour 0xRRGGBB; -1 = automatic (taskbar text, or the brand's)
+    bool glow = false;      // soft glow around the icon in its colour (the device's choice)
+    std::wstring iconFile;  // the device's own icon (image file) instead of the glyph; empty = the glyph
+    std::vector<std::wstring> hiddenOn;  // ids of monitors (MonitorIdAt) whose taskbar leaves this device out
     std::wstring label;      // tiny caption on the icon; set only when two devices of one kind are shown
     Accent accent  = Accent::None;  // brand color for the icon, its glow and the level bar
     // Shown in the card that opens when the mouse rests on this device in the strip.
@@ -28,6 +33,9 @@ struct WidgetItem {
     std::vector<std::pair<long long, int>> trend;
     double hoursLeft = -1;      // estimated time to empty (the chart's dashed forecast), -1 = none
     std::wstring hoursLeftText; // the same, formatted ("~3 d 4 h")
+    wchar_t glyph = 0;          // icon instead of the device kind's (the microphone status item)
+    bool alert = false;         // icon and text in red (microphone muted)
+    int clickId = 0;            // reported with a left click on this item (wParam of the click message); 0 = a device
 };
 
 namespace widget {
@@ -36,7 +44,8 @@ namespace widget {
 void SetMyFinder(bool on);
 // The Segoe Fluent Icons glyph the strip uses for a kind of device (also used by the menu).
 wchar_t DeviceGlyph(DeviceKind kind, bool bluetooth);
-// Creates the widget on the primary taskbar. Clicks are reported by posting `clickMsg` to `notifyWnd`.
+// Creates the widget on the primary taskbar. Clicks are reported by posting `clickMsg` to `notifyWnd`; a left
+// click on an item with a clickId passes that id as wParam (0 otherwise).
 bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, bool lightTheme);
 void Destroy();
 bool Alive();
@@ -75,6 +84,20 @@ void SetFarLeft(bool on);
 // Just left of the taskbar apps (Start / Widgets) on a centred Windows 11 taskbar, where there is room;
 // otherwise next to the clock as usual (kept across Create/Destroy).
 void SetBeforeApps(bool on);
+// Just right of the last task button ("next to the icons"), where there is room before the clock; otherwise next
+// to the clock as usual (kept across Create/Destroy).
+void SetAfterApps(bool on);
+// Moves the content up (negative) or down (positive) on a horizontal taskbar, in DPI-independent pixels, -40..40
+// (kept across Create/Destroy).
+void SetHeightOffset(int px);
+// While the strip would cover task buttons, it switches to the narrower ring style, and back once there is room
+// (on by default; kept across Create/Destroy).
+void SetRingWhenCrowded(bool on);
+// The id of the monitor whose taskbar is at `pt` (screen coordinates), or empty when no taskbar is there. Used for
+// WidgetItem::hiddenOn.
+std::wstring MonitorIdAt(POINT pt);
+// Taskbars on screen (the main one plus one per other monitor that shows a taskbar).
+int TaskbarCount();
 // Which taskbars show the strip: L"all" (default), L"main", or the id of one other monitor from
 // OtherMonitors() (then only that monitor shows it). Kept across Create/Destroy.
 void SetMonitorChoice(const std::wstring& choice);

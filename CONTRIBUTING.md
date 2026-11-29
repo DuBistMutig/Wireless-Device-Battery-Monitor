@@ -92,8 +92,10 @@ endpoint cannot be overridden for tests.
 Before packaging, run
 `powershell -NoProfile -File scripts/verify-windows-version.ps1 -ExpectedVersion 1.2.3`.
 `installer/build-installer.ps1 -Version 1.2.3` also runs this check before downloading dependencies.
-The `/WBUPDATE=1` installer path preserves existing startup/settings and leaves relaunch to the
-temporary helper. That helper remains under the original user, elevating only a global setup.
+The `/WBUPDATE=1` installer path preserves existing startup/settings. The app starts the verified
+setup directly (elevating only a global setup) with `/WBRELAUNCH=1`; setup closes the app, installs,
+and starts it again as the original user with `--update-finished=1` (or `=0` if setup did not
+complete), and that instance reports the result. The app never copies or renames its own exe.
 WinHTTP handles belong to the worker; cancellation is cooperative between finite-timeout calls.
 Final app shutdown joins that worker and can therefore wait for an in-flight network timeout.
 

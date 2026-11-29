@@ -39,6 +39,8 @@ std::atomic<bool> shuttingDown{false};
 std::atomic<unsigned> progress{0};
 std::wstring lastError;
 HANDLE applyProcess = nullptr;
+std::wstring applyInstaller;
+const wchar_t* startupMessage = nullptr;  // result of the update that started this instance, shown on the first tick
 
 void Cancel() { cancelled = true; }
 
@@ -224,6 +226,7 @@ void CleanOldDownloads() {
 }
 
 void Initialize() {
+    startupMessage = ReportFinishedUpdate(GetCommandLineW());
     CleanOldDownloads();
     started = GetTickCount64();
     DWORD enabled = 1, size = sizeof(enabled);
@@ -248,13 +251,22 @@ void Initialize() {
 
 void Tick(HWND owner) {
     if (dialogOpen || shuttingDown) return;
+    if (startupMessage) {
+        const wchar_t* message = startupMessage;
+        startupMessage = nullptr;
+        ShowMessage(owner, message);
+        return;
+    }
     if (operation == Operation::Installing) {
         DWORD status = WaitForSingleObject(applyProcess, 0);
         if (status != WAIT_TIMEOUT) {
+            const wchar_t* message = status == WAIT_OBJECT_0 ? SetupExited(applyProcess, applyInstaller) : nullptr;
             CloseHandle(applyProcess);
             applyProcess = nullptr;
+            applyInstaller.clear();
             operation = Operation::Idle;
             if (status == WAIT_FAILED) lastError = L"Could not monitor the update installer.";
+            if (message) ShowMessage(owner, message);
         }
         return;
     }
@@ -538,7 +550,7 @@ void DownloadAndInstall(HWND owner) {
         return;
     }
     if (!StartApply(owner, downloaded.file, downloaded.release, &applyProcess)) DeleteFileW(downloaded.file.c_str());
-    else operation = Operation::Installing;
+    else { applyInstaller = downloaded.file; operation = Operation::Installing; }
 }
 
 void ShowAvailable(HWND owner) {

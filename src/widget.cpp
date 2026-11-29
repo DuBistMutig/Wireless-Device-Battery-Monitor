@@ -4,6 +4,7 @@
 #include "../native/finder_order_guard.h"
 
 #include "i18n.h"
+#include "icon_image.h"
 
 #include <commctrl.h>
 #include <uiautomation.h>
@@ -28,6 +29,11 @@ bool g_makeRoom = true;  // step past other apps' widgets in the taskbar instead
 widget::VerticalPlace g_place = widget::VerticalPlace::Auto;  // where the column sits on such a taskbar (menu option)
 bool g_farLeft;     // at the left end of the taskbar instead of next to the clock (menu option)
 bool g_beforeApps;  // just left of Start / the first task button, centred taskbar (menu option, PR #760)
+bool g_afterApps;   // just right of the last task button ("next to the icons", menu option)
+int g_heightOffset; // content moved up (-) or down (+) on a horizontal taskbar, DPI-independent pixels (menu option)
+bool g_ringWhenCrowded = true;  // switch to the narrower ring style while the strip would cover task buttons
+bool g_autoRing;    // that switch is in effect right now
+int g_fullWidth;    // the strip's width in its chosen style, from the last paint without the automatic ring
 std::vector<WidgetItem> g_items;
 std::wstring g_tipText;
 RECT g_lastTray{}, g_lastBar{}, g_lastWidgets{};
@@ -563,7 +569,14 @@ bool FarLeftX(HWND bar, int width, int& x) {
     bool ok = false;
     AcquireSRWLockShared(&g_wbLock);
     for (const auto& s : g_spans)
-        if (s.bar == bar && s.measured && s.hasFirst && g_beforeApps) {
+        if (s.bar == bar && s.measured && g_afterApps) {
+            // Next to the icons: right after the last task button (or Start), clear of the Widgets button and clock.
+            if (!s.hasTasks && !s.hasFirst) continue;
+            x = (s.hasTasks ? s.tasksRight : s.firstLeft) + Px(4);
+            int limit = s.hasClock ? s.clockLeft : (int)br.right;
+            if (s.hasWidgets && s.widgets.left >= x) limit = std::min(limit, (int)s.widgets.left);
+            ok = x + width + Px(4) <= limit;
+        } else if (s.bar == bar && s.measured && s.hasFirst && g_beforeApps) {
             // Right next to the taskbar apps (PR #760): just left of Start, or left of the Widgets button
             // when that sits between the free space and Start. Needs room between the bar's edge and them.
             int edge = s.firstLeft;
@@ -612,9 +625,13 @@ wchar_t Glyph(DeviceKind k, bool bluetooth) {
         default:                   return bluetooth ? 0xE702 : 0xE772;  // Bluetooth / Devices
     }
 }
+wchar_t ItemGlyph(const WidgetItem& it) { return it.glyph ? it.glyph : Glyph(it.kind, it.bluetooth); }
+
 constexpr wchar_t kBolt = 0xE945;            // LightningBolt
 constexpr wchar_t kCheck = 0xE73E;           // CheckMark, in place of the bolt once fully charged
 constexpr wchar_t kWifi = 0xE701;            // Wifi: device on a 2.4 GHz receiver (PR #2277)
+constexpr wchar_t kBluetoothMark = 0xE702;   // Bluetooth: connection mark of a Bluetooth device
+constexpr wchar_t kUsbMark = 0xE88E;         // USB: connection mark of a device on its cable
 constexpr wchar_t kBatteryUnknown = 0xE996;  // shown when there is nothing to display
 
 // Creates a font, falling back when the preferred face is not installed (GDI would silently substitute).
@@ -735,6 +752,15 @@ Mask Halo(const Mask& m, int r) {
     return g;
 }
 
+// A device's own icon as a mask (its alpha) plus its colours; false when it has none or the file cannot be read.
+bool ImagePiece(const WidgetItem& it, int size, Mask& m, std::vector<DWORD>& rgba) {
+    if (it.iconFile.empty() || !icon_image::Load(it.iconFile, size, rgba)) return false;
+    m.w = m.h = size;
+    m.a.resize(rgba.size());
+    for (size_t i = 0; i < rgba.size(); i++) m.a[i] = (BYTE)(rgba[i] >> 24);
+    return true;
+}
+
 // One drawn piece of the strip. Normal pieces follow each other from left to right. A piece with an
 // `anchor` (index of an earlier piece) is a caption: drawn over that piece, `bx`/`by` from its top-left
 // corner, and taking no room of its own. Branded devices add a glow behind the glyph and a level bar.
@@ -751,6 +777,7 @@ struct Piece {
     int haloR = 0, haloAlpha = 0;
     int px = INT_MIN, py = 0;  // fixed top-left position (stacked and vertical layouts); INT_MIN = flow left to right
     bool charging = false;  // animated fill (PR #2463)
+    std::vector<DWORD> rgba;  // a device's own icon: its pixels (0xAARRGGBB, straight alpha); `m` holds their alpha
     int item = -1;    // index in g_items of the device this piece belongs to (finds the device under the mouse)
 };
 
@@ -786,7 +813,10 @@ void RingMasks(int d, double stroke, double fraction, Mask& track, Mask& arc) {
 //    used only when the taskbar is tall enough, otherwise the normal row
 //  * vertical (left / right taskbar, from PR #321): one device per row block, stacked top to bottom
 // `width` and `height` return the strip's size; in the vertical layout the width is the bar's.
-std::vector<Piece> Layout(int barW, int barH, int& width, int& height) {
+std::wstring MonitorId(HWND bar);
+
+// `monitor`: the id of the monitor whose taskbar is drawn; devices hidden on it are left out (empty: none are).
+std::vector<Piece> Layout(int barW, int barH, int& width, int& height, const std::wstring& monitor) {
     Rgb fg = g_light ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 };
     Rgb red = g_light ? Rgb{ 196, 30, 40 } : Rgb{ 255, 90, 90 };
     Rgb charge = g_light ? Rgb{ 0, 120, 212 } : Rgb{ 96, 205, 255 };
@@ -796,14 +826,22 @@ std::vector<Piece> Layout(int barW, int barH, int& width, int& height) {
     HFONT text = MakeFont(Px(13), FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI", Px(12));
     HFONT caption = MakeFont(std::max(8, Px(7)), FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");  // never under 8 px
     // Ring style (PR #110) is drawn in the normal one-row layout only; stacked and vertical keep the text.
-    const bool ring = g_ringStyle && !g_stacked && barH <= barW;
+    const bool ring = (g_ringStyle || g_autoRing) && !g_stacked && barH <= barW;
     HFONT ringIcons = ring ? MakeFont(Px(11), FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets") : nullptr;
 
     std::vector<Piece> out;
     struct Slot { int icon, label, bolt; };  // indices of one device's pieces
     std::vector<Slot> slots;
     if (g_items.empty()) out.push_back({ RenderMask(std::wstring(1, kBatteryUnknown), icons, g_light), fg, 110, 0 });
+    auto hiddenHere = [&](size_t i) {
+        const auto& h = g_items[i].hiddenOn;
+        return !monitor.empty() && std::find(h.begin(), h.end(), monitor) != h.end();
+    };
+    size_t lastShown = g_items.size();  // the last device drawn on this taskbar (no gap after it)
+    for (size_t i = 0; i < g_items.size(); i++)
+        if (!hiddenHere(i)) lastShown = i;
     for (size_t i = 0; i < g_items.size(); i++) {
+        if (hiddenHere(i)) continue;  // chosen not to be shown on this monitor's taskbar
         const auto& it = g_items[i];
         int a = it.dim ? 120 : 255;
         if (ring) {
@@ -813,11 +851,13 @@ std::vector<Piece> Layout(int barW, int barH, int& width, int& height) {
             Mask track, arc;
             RingMasks(d, std::max(2.0, d / 13.0), it.percent >= 0 ? it.percent / 100.0 : 0.0, track, arc);
             int base = (int)out.size();
-            out.push_back({ std::move(track), fg, a * (g_light ? 45 : 60) / 255, i + 1 < g_items.size() ? Px(8) : 0 });
-            Piece arcPiece{ std::move(arc), it.charging ? charge : it.low ? red : fg, a, 0 };
+            out.push_back({ std::move(track), fg, a * (g_light ? 45 : 60) / 255, i < lastShown ? Px(8) : 0 });
+            Piece arcPiece{ std::move(arc), it.charging ? charge : it.low || it.alert ? red : fg, a, 0 };
             arcPiece.anchor = base;
             out.push_back(std::move(arcPiece));
-            Piece glyph{ RenderMask(std::wstring(1, Glyph(it.kind, it.bluetooth)), ringIcons, g_light), fg, a, 0 };
+            Rgb own = it.color >= 0 ? Rgb{ (BYTE)(it.color >> 16), (BYTE)(it.color >> 8), (BYTE)it.color } : fg;
+            Piece glyph{ RenderMask(std::wstring(1, ItemGlyph(it)), ringIcons, g_light), it.alert ? red : own, a, 0 };
+            ImagePiece(it, Px(14), glyph.m, glyph.rgba);
             glyph.anchor = base;
             glyph.bx = (d - glyph.m.w) / 2;
             glyph.by = (d - glyph.m.h) / 2;
@@ -825,21 +865,25 @@ std::vector<Piece> Layout(int barW, int barH, int& width, int& height) {
             for (size_t k = (size_t)base; k < out.size(); k++) out[k].item = (int)i;  // the hover card finds it
             continue;
         }
-        Rgb tc = it.low ? red : fg;
+        Rgb tc = it.low || it.alert ? red : fg;
         bool mark = it.charging || it.full;  // bolt while charging, green check mark once full
-        bool link = !mark && g_connectionIcons && it.wirelessLink;  // wireless mark otherwise (opt-in)
+        int linkKind = it.link ? it.link : it.wirelessLink ? 1 : 0;
+        bool link = !mark && g_connectionIcons && linkKind > 0;  // connection mark otherwise (opt-in)
         size_t glyph = out.size();
         slots.push_back({ (int)glyph, (int)glyph + 1, mark || link ? (int)glyph + 2 : -1 });
-        bool branded = it.accent != Accent::None;
+        bool branded = it.accent != Accent::None || it.color >= 0;
         BrandColor bc = AccentColor(it.accent, g_light);
-        Rgb accent{ bc.r, bc.g, bc.b };
-        Piece icon{ RenderMask(std::wstring(1, Glyph(it.kind, it.bluetooth)), icons, g_light), branded ? accent : fg, a, Px(5) };
-        if (branded && !it.dim) {
+        Rgb accent = it.color >= 0 ? Rgb{ (BYTE)(it.color >> 16), (BYTE)(it.color >> 8), (BYTE)it.color } : Rgb{ bc.r, bc.g, bc.b };
+        Piece icon{ RenderMask(std::wstring(1, ItemGlyph(it)), icons, g_light), it.alert ? red : branded ? accent : fg, a, Px(5) };
+        bool image = ImagePiece(it, Px(18), icon.m, icon.rgba);
+        // Brand colours come with their glow; a device's own colour only glows when that is chosen for it.
+        bool glow = it.glow || (it.accent != Accent::None && it.color < 0 && !image);
+        if (glow && !it.dim) {
             icon.haloR = Px(3);
             icon.halo = Halo(icon.m, icon.haloR);
             icon.haloAlpha = g_light ? 60 : 140;
         }
-        icon.charging = g_animateCharging && it.charging && !it.full;
+        icon.charging = g_animateCharging && it.charging && !it.full && !image;
         out.push_back(std::move(icon));
         std::wstring t = !it.text.empty() ? it.text : it.percent >= 0 ? std::to_wstring(it.percent) + (g_showPercentSign ? L"%" : L"") : L"?";
         Piece label{ RenderMask(t, text, g_light), tc, a, mark || link ? Px(2) : 0 };
@@ -849,8 +893,11 @@ std::vector<Piece> Layout(int barW, int barH, int& width, int& height) {
         }
         out.push_back(std::move(label));
         if (mark) out.push_back({ RenderMask(std::wstring(1, it.full ? kCheck : kBolt), bolt, g_light), it.full ? full : charge, a, 0 });
-        else if (link) out.push_back({ RenderMask(std::wstring(1, kWifi), bolt, g_light), fg, a * 160 / 255, 0 });
-        out.back().gapAfter = i + 1 < g_items.size() ? Px(14) : 0;
+        else if (link) {
+            wchar_t m = linkKind == 2 ? kBluetoothMark : linkKind == 3 ? kUsbMark : kWifi;
+            out.push_back({ RenderMask(std::wstring(1, m), bolt, g_light), fg, a * 160 / 255, 0 });
+        }
+        out.back().gapAfter = i < lastShown ? Px(14) : 0;
         if (!it.label.empty()) {  // tiny caption in the bottom-right corner of the icon
             Piece c{ RenderMask(it.label, caption, g_light), fg, a, 0 };
             c.anchor = (int)glyph;
@@ -954,7 +1001,9 @@ bool PaintStrip(HWND wnd, HWND taskbar, bool hover, SIZE& size, std::vector<RECT
     RECT bar{};
     if (!GetClientRect(taskbar, &bar)) return false;
     int W = 0, H = 0;
-    auto pieces = Layout(bar.right - bar.left, bar.bottom - bar.top, W, H);
+    bool perMonitor = false;  // the monitor id is only looked up when some device is hidden on some monitor
+    for (const auto& it : g_items) perMonitor |= !it.hiddenOn.empty();
+    auto pieces = Layout(bar.right - bar.left, bar.bottom - bar.top, W, H, perMonitor ? MonitorId(taskbar) : std::wstring());
     if (W <= 0 || H <= 0) return false;
     Canvas cv(W, H);
 
@@ -984,19 +1033,22 @@ bool PaintStrip(HWND wnd, HWND taskbar, bool hover, SIZE& size, std::vector<RECT
 
     int x = Px(8);
     Rgb track = g_light ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 };
+    // "Height on the taskbar": the content moves up or down inside the full-height strip (horizontal bars only).
+    const bool verticalBar = bar.bottom - bar.top > bar.right - bar.left;
+    const int shift = verticalBar ? 0 : std::clamp(Px(g_heightOffset), -H / 3, H / 3);
     std::vector<int> xs(pieces.size()), ys(pieces.size());
     for (size_t i = 0; i < pieces.size(); i++) {
         const Piece& p = pieces[i];
         if (p.anchor < 0) {
             bool fixed = p.px != INT_MIN;  // stacked / vertical layout: Layout() placed it
             xs[i] = fixed ? p.px : x;
-            ys[i] = fixed ? p.py : (H - p.m.h) / 2;
+            ys[i] = (fixed ? p.py : (H - p.m.h) / 2) + shift;
             if (p.haloR) cv.Draw(p.halo, xs[i] - p.haloR, ys[i] - p.haloR, p.color, p.haloAlpha * p.alpha / 255);
             if (p.barPct >= 0) {
                 // The bar spans the text's width, like Synapse's battery bar; in the row layout text and bar
                 // are centred together.
                 int bh = std::max(2, Px(2)), gap = Px(3);
-                if (!fixed) ys[i] = (H - (p.m.h + gap + bh)) / 2;
+                if (!fixed) ys[i] = (H - (p.m.h + gap + bh)) / 2 + shift;
                 int by = ys[i] + p.m.h + gap;
                 int fill = std::max(p.barPct > 0 ? 1 : 0, (p.barPct * p.m.w + 50) / 100);
                 for (int yy = by; yy < by + bh; yy++)
@@ -1020,6 +1072,12 @@ bool PaintStrip(HWND wnd, HWND taskbar, bool hover, SIZE& size, std::vector<RECT
             int tail = t < 0.5 ? 0 : (int)(p.m.h * (t - 0.5) * 2);
             cv.Draw(p.m, xs[i], ys[i], p.color, p.alpha * 80 / 100);
             cv.Draw(p.m, xs[i], ys[i], green, p.alpha, p.m.h - tail, p.m.h - head);
+        } else if (!p.rgba.empty()) {  // a device's own icon, in its own colours
+            for (int yy = 0; yy < p.m.h; yy++)
+                for (int xx = 0; xx < p.m.w; xx++) {
+                    DWORD c = p.rgba[(size_t)yy * p.m.w + xx];
+                    if (c >> 24) cv.Blend(xs[i] + xx, ys[i] + yy, Rgb{ (BYTE)(c >> 16), (BYTE)(c >> 8), (BYTE)c }, (int)(c >> 24) * p.alpha / 255);
+                }
         } else {
             cv.Draw(p.m, xs[i], ys[i], p.color, p.alpha);
         }
@@ -1036,26 +1094,37 @@ bool PaintStrip(HWND wnd, HWND taskbar, bool hover, SIZE& size, std::vector<RECT
         r.right = std::max(r.right, (LONG)(xs[i] + pieces[i].m.w));
         r.bottom = std::max(r.bottom, (LONG)(ys[i] + pieces[i].m.h));
     }
+    // Devices not drawn on this taskbar (hidden on its monitor) have an empty area and are skipped here.
+    int prev = -1;
     for (size_t k = 0; k < itemRects.size(); k++) {
         RECT& r = itemRects[k];
         if (r.left > r.right) { r = RECT{}; continue; }
         if (g_vertical) {  // devices one under the other: full width, split the height
             r.left = 0;
             r.right = W;
-            r.top = k == 0 ? 0 : (itemRects[k - 1].bottom + r.top) / 2;
+            r.top = prev < 0 ? 0 : (itemRects[prev].bottom + r.top) / 2;
         } else {
             r.top = 0;
             r.bottom = H;
-            r.left = k == 0 ? 0 : (itemRects[k - 1].right + r.left) / 2;
+            r.left = prev < 0 ? 0 : (itemRects[prev].right + r.left) / 2;
         }
+        prev = (int)k;
     }
-    for (size_t k = 0; k + 1 < itemRects.size(); k++) {
-        if (g_vertical) itemRects[k].bottom = itemRects[k + 1].top;
-        else itemRects[k].right = itemRects[k + 1].left;
+    int next = -1;
+    for (size_t k = itemRects.size(); k-- > 0;) {
+        if (IsRectEmpty(&itemRects[k])) continue;
+        if (next >= 0) {
+            if (g_vertical) itemRects[k].bottom = itemRects[next].top;
+            else itemRects[k].right = itemRects[next].left;
+        }
+        next = (int)k;
     }
-    if (!itemRects.empty()) {
-        if (g_vertical) itemRects.back().bottom = H;
-        else itemRects.back().right = W;
+    int lastArea = -1;
+    for (size_t k = 0; k < itemRects.size(); k++)
+        if (!IsRectEmpty(&itemRects[k])) lastArea = (int)k;
+    if (lastArea >= 0) {
+        if (g_vertical) itemRects[lastArea].bottom = H;
+        else itemRects[lastArea].right = W;
     }
 
     if (g_myFinder && wnd == g_wnd) {
@@ -1106,6 +1175,7 @@ void Paint() {
     if (!g_wnd) return;
     RECT client{};
     g_painted = PaintStrip(g_wnd, g_taskbar, g_hover, g_size, g_itemRects);
+    if (g_painted && !g_autoRing) g_fullWidth = g_size.cx;
     if (g_painted && GetClientRect(g_taskbar, &client)) {
         g_paintedBarClient = { client.right - client.left, client.bottom - client.top };
     } else {
@@ -1247,7 +1317,7 @@ void PositionMirror(Mirror& m) {
         ERROR_SUCCESS)
         right -= Px((int)offset);
     int left = right - length - Px(2), farX = 0;
-    bool atFarLeft = !v && (g_farLeft || g_beforeApps) && FarLeftX(m.bar, m.size.cx, farX);  // horizontal bars only
+    bool atFarLeft = !v && (g_farLeft || g_beforeApps || g_afterApps) && FarLeftX(m.bar, m.size.cx, farX);  // horizontal bars only
     if (atFarLeft) left = farX;
     g_dpiBar = nullptr;
     if (!atFarLeft && (!known || length <= 0 || left < minLeft)) { HideMirror(m); return; }
@@ -1569,7 +1639,7 @@ void ShowCard(HWND strip, int item) {
     } else {
         const WidgetItem& it = g_items[item];
         // icon + name
-        glyph = RenderMask(std::wstring(1, Glyph(it.kind, it.bluetooth)), icons, false);
+        glyph = RenderMask(std::wstring(1, ItemGlyph(it)), icons, false);
         int nameX = pad + glyph.w + Px(10);
         Mask name = RenderLine(Fit(it.name, title, maxW - pad - nameX), title);
         int rowH = std::max(glyph.h, name.h);
@@ -1583,7 +1653,7 @@ void ShowCard(HWND strip, int item) {
         Mask lv = RenderLine(level, big);
         int lvY = y;
         W = std::max(W, lv.w + 2 * pad);
-        Rgb levelColor = it.low ? red : fg;
+        Rgb levelColor = it.low || it.alert ? red : fg;
         lines.push_back({ std::move(lv), levelColor, pad, lvY });
         y += lines.back().m.h + Px(4);
         // level bar
@@ -1775,7 +1845,7 @@ void SetHover(HWND h, bool on) {
 // Only the main strip, next to the clock on a horizontal left-to-right taskbar: the other placements
 // (far left, before apps, vertical, RTL, other monitors) have no offset to save.
 bool CanDrag(HWND h) {
-    return h == g_wnd && !g_myFinder && !g_vertical && !g_farLeft && !g_beforeApps && g_anchorLeft >= 0 &&
+    return h == g_wnd && !g_myFinder && !g_vertical && !g_farLeft && !g_beforeApps && !g_afterApps && g_anchorLeft >= 0 &&
            !(GetWindowLongW(g_taskbar, GWL_EXSTYLE) & WS_EX_LAYOUTRTL);
 }
 
@@ -1884,7 +1954,14 @@ LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g_pressed = false;
             if (dragged) Drop(h);  // a drag is not a click
             if (msg == WM_LBUTTONUP && GetCapture() == h) ReleaseCapture();
-            if (!dragged) PostMessageW(g_notify, g_clickMsg, 0, 0);
+            if (!dragged) {
+                WPARAM id = 0;
+                if (msg == WM_LBUTTONUP) {
+                    int k = ItemAt(h, POINT{ (short)LOWORD(lp), (short)HIWORD(lp) });
+                    if (k >= 0 && k < (int)g_items.size()) id = (WPARAM)g_items[k].clickId;
+                }
+                PostMessageW(g_notify, g_clickMsg, id, 0);
+            }
             return 0;
         }
         case WM_MOUSEACTIVATE:
@@ -2095,7 +2172,7 @@ std::wstring ItemsToText(const std::vector<WidgetItem>& items) {
     std::wstring out;
     for (const auto& it : items) {
         if (!out.empty()) out += L"  ";
-        out += Glyph(it.kind, it.bluetooth);
+        out += ItemGlyph(it);
         out += L' ';
         if (it.dim && it.percent >= 0) out += L'~';
         out += !it.text.empty() ? it.text : it.percent >= 0 ? std::to_wstring(it.percent) + L"%" : L"?";
@@ -2146,7 +2223,7 @@ void SetVerticalPlace(VerticalPlace place) {
 bool Vertical() { return g_wnd && g_vertical; }
 
 void ApplyLeftSpot() {
-    bool on = g_farLeft || g_beforeApps;
+    bool on = g_farLeft || g_beforeApps || g_afterApps || g_ringWhenCrowded;  // the last one checks for task buttons
     AcquireSRWLockExclusive(&g_wbLock);
     g_wbFarLeft = on;  // measure the primary taskbar too
     ReleaseSRWLockExclusive(&g_wbLock);
@@ -2161,6 +2238,27 @@ void SetFarLeft(bool on) {
 
 void SetBeforeApps(bool on) {
     g_beforeApps = on;
+    ApplyLeftSpot();
+}
+
+void SetAfterApps(bool on) {
+    g_afterApps = on;
+    ApplyLeftSpot();
+}
+
+void SetHeightOffset(int px) {
+    g_heightOffset = std::clamp(px, -40, 40);
+    if (!g_wnd) return;
+    Paint();
+    PaintAll();
+}
+
+void SetRingWhenCrowded(bool on) {
+    g_ringWhenCrowded = on;
+    if (!on && g_autoRing) {
+        g_autoRing = false;
+        if (g_wnd) { Paint(); PaintAll(); }
+    }
     ApplyLeftSpot();
 }
 
@@ -2238,6 +2336,16 @@ int StepPastOtherWidgets(int edge, const RECT& bar, bool vertical, bool rtl) {
     }
     return edge;
 }
+
+std::wstring MonitorIdAt(POINT pt) {
+    HWND under = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+    wchar_t cls[32] = {};
+    if (!under || !GetClassNameW(under, cls, ARRAYSIZE(cls))) return L"";
+    if (wcscmp(cls, L"Shell_TrayWnd") && wcscmp(cls, L"Shell_SecondaryTrayWnd")) return L"";
+    return MonitorId(under);
+}
+
+int TaskbarCount() { return 1 + (int)SecondaryTaskbars().size(); }
 
 bool Reposition() {
     if (!Alive()) return false;
@@ -2423,7 +2531,27 @@ bool Reposition() {
     }
 
     int farX = 0;
-    bool atFarLeft = !rtl && (g_farLeft || g_beforeApps) && FarLeftX(g_taskbar, g_size.cx, farX);
+    bool atFarLeft = !rtl && (g_farLeft || g_beforeApps || g_afterApps) && FarLeftX(g_taskbar, g_size.cx, farX);
+    // Not enough room: the strip would reach over the task buttons. The narrower ring style is used until there is
+    // room again for the chosen style (with some slack, so it does not flip back and forth).
+    if (!rtl && !atFarLeft && g_ringWhenCrowded && !g_ringStyle && !g_stacked) {
+        int tasksRight = INT_MIN;
+        AcquireSRWLockShared(&g_wbLock);
+        for (const auto& sp : g_spans)
+            if (sp.bar == g_taskbar && sp.measured && sp.hasTasks) tasksRight = sp.tasksRight;
+        ReleaseSRWLockShared(&g_wbLock);
+        if (tasksRight != INT_MIN) {
+            POINT tp{ tasksRight, bar.top };
+            ScreenToClient(g_taskbar, &tp);
+            int fullLeft = left + g_size.cx - std::max<int>(g_fullWidth, (int)g_size.cx);
+            bool crowded = left < tp.x + Px(2);
+            bool roomy = fullLeft >= tp.x + Px(16);
+            if (!g_autoRing && crowded) { g_autoRing = true; Paint(); PaintAll(); return true; }
+            if (g_autoRing && roomy) { g_autoRing = false; Paint(); PaintAll(); return true; }
+        }
+    } else if (g_autoRing && (g_ringStyle || !g_ringWhenCrowded)) {
+        g_autoRing = false;
+    }
     if (atFarLeft) {
         POINT fp{ farX, bar.top };
         ScreenToClient(g_taskbar, &fp);

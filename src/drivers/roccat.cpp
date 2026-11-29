@@ -1,7 +1,6 @@
 // ROCCAT Syn Max Air headset (1E7D:3A3F) on its 2.4 GHz receiver, a Turtle Beach "Stellar Wireless" platform
 // sold under the ROCCAT brand (the Stealth 600 / 700 Gen 2 family uses the same receiver layout).
-// Protocol captured with USBPcap from ROCCAT Swarm (firmware 1.08) and first implemented in the Rust port
-// (github.com/ferloom/Wireless-Device-Battery-Monitor, src/drivers/roccat.rs, GPL-3.0; same author).
+// Protocol captured with USBPcap from ROCCAT Swarm (firmware 1.08).
 //   The receiver's vendor collection FF00:0001 (interface 0) has 64-byte unnumbered input and output reports and
 //   relays one request to the headset, the same request Swarm sends every 6 s:
 //     request  8A 07 06 01
@@ -87,9 +86,59 @@ bool Query(HidDev& d, std::vector<BYTE>& reply) {
     }
 }
 
+// ROCCAT Kone Pro Air: its 2.4 GHz dongle (2C8E, vendor page FF00) and the mouse on its cable (2C92, FF13 on
+// interface 1), 64-byte unnumbered frames. Request 90 0A; answer 90 0A 04 00 00 LL (level %), 90 0A 03 .. =
+// asleep. Request from eruption (roccat_kone_pro_air.rs) and OpenMouse mouse-protocol
+// (docs/roccat-kone-pro-air-testing.md, whose capture matched byte 5 with Swarm's battery log), Not confirmed on hardware.
+void PollKoneProAir(PollContext& ctx) {
+    struct Link { USHORT pid, page; int iface; bool cable; };
+    for (const Link& l : { Link{ 0x2C8E, 0xFF00, -1, false }, Link{ 0x2C92, 0xFF13, 1, true } }) {
+        if (ctx.IsClaimed(0x1E7D, l.pid)) continue;
+        auto colls = ctx.Find(0x1E7D, l.pid, [&l](const HidColl& c) {
+            return c.page() == l.page && (l.iface < 0 || c.iface == l.iface) && c.inLen() == 65 && c.outLen() == 65;
+        });
+        if (colls.empty()) continue;
+        HidDev d;
+        if (!d.Open(*colls[0])) continue;
+        DeviceStatus s;
+        s.key = L"roccat:kone-pro-air";
+        s.name = L"ROCCAT Kone Pro Air";
+        s.kind = DeviceKind::Mouse;
+        s.via = l.cable ? L"USB cable" : L"2.4 GHz receiver";
+        s.graceSec = 1800;
+        s.connected = false;
+        d.Flush();
+        if (d.Write({ 0x00, 0x90, 0x0A })) {
+            std::vector<BYTE> r;
+            ULONGLONG end = GetTickCount64() + 600;
+            for (;;) {
+                int left = (int)((LONGLONG)end - (LONGLONG)GetTickCount64());
+                if (left <= 0 || d.Read(r, left) < 0) break;
+                if (r.size() >= 6 && r[0] == 0x90 && r[1] == 0x0A && r[2] == 0x04 && r[5] >= 1 && r[5] <= 100) {
+                    s.percent = r[5];
+                    s.connected = true;
+                    s.charging = l.cable;
+                    break;
+                }
+            }
+        }
+        if (!s.connected && l.cable) continue;
+        // The mouse on its cable beside its dongle is one entry, shown as charging.
+        bool merged = false;
+        for (auto& o : ctx.out)
+            if (o.key == s.key) {
+                if (s.connected) o = s;
+                merged = true;
+            }
+        if (merged) ctx.Claim(0x1E7D, l.pid);
+        else ctx.Add(s, 0x1E7D, l.pid);
+    }
+}
+
 }  // namespace
 
 void PollRoccat(PollContext& ctx) {
+    PollKoneProAir(ctx);
     if (ctx.IsClaimed(kVid, kSynMaxAir)) return;
     auto colls = ctx.Find(kVid, kSynMaxAir, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.usage() == 0x0001 && c.inLen() >= 64 && c.outLen() >= 64;

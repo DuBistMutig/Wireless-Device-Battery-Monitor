@@ -110,6 +110,8 @@ Turn off **Record battery history** in the menu to stop saving readings; what wa
 
 Shortcuts are saved in `Software\WirelessBattery` (`Hotkeys`). Earlier `MicMuteHotkey` / `DeafenHotkey` choices carry over.
 
+**Show the microphone state next to the devices** (same submenu, off by default, `MicInWidget`; taskbar widget mode) adds the microphone to the strip with your devices: the microphone and *On*, or crossed out in red and *Muted*. Click it to mute or unmute; clicking a device still opens the menu.
+
 **Show the microphone state in the tray** (same submenu, off by default, `MicTrayIcon`) adds a microphone icon to the notification area, in both display modes: a microphone with a green bar while it is on, crossed out in red while it is muted, dimmed when there is no microphone. Click it to mute or unmute; right-click opens the menu. It follows every change to the Windows mute setting, whoever makes it (the hotkey, Windows sound settings, a headset that mutes through Windows), and switches along when the default microphone changes. Apps that only mute themselves, such as Discord's own mute button, don't change it. Windows 11 may put a new icon in the hidden-icons overflow at first; drag it to the taskbar to keep it in view.
 
 ## Supported devices
@@ -517,7 +519,6 @@ The protocols come from these projects' research:
 - ATK's web configurator ([hub.atk.pro](https://hub.atk.pro)): ATK mice and the N9 Pro headset
 - [HaloBattery](https://github.com/HeyOkay/HaloBattery) PR #350 and [mouse-battery](https://github.com/qwr79/mouse-battery): ATK / VXE NK NANO dongle
 - [HaloBattery](https://github.com/HeyOkay/HaloBattery) (MIT): Audeze Maxwell, NZXT Lift Elite, Poly BT600, Razer Barracuda Pro, SteelSeries Arctis Nova Elite, ATK V75X and Endgame Gear XM2we, ported from its providers (each driver names its source)
-- [BatteryHub (Rust)](https://github.com/ferloom/Wireless-Device-Battery-Monitor) `src/drivers/roccat.rs` (GPL-3.0): ROCCAT Syn Max Air, from a USBPcap capture of ROCCAT Swarm
 - [HaloBattery](https://github.com/HeyOkay/HaloBattery) `providers/turtlebeach.py` and [halobattery-stealth700](https://github.com/PaulRichez/halobattery-stealth700) (PaulRichez, MIT): Turtle Beach Stealth 700 Gen 3; [Neap](https://github.com/lykosapps/Neap) (findings only): the Turtle Beach Swarm II device family
 - G-Wolves' web driver ([mouse.xyz](https://mouse.xyz)): G-Wolves models and their protocols
 - [BatteryWatch](https://github.com/B1Chat/BatteryWatch): CHERRY keyboards on the 2.4 GHz dongle (frame format and battery query)

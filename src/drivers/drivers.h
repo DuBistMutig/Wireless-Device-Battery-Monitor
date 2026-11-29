@@ -184,6 +184,21 @@ void PollMoondrop(PollContext& ctx);   // MOONDROP GM01 Pro headset (WalkPlay 2.
 void PollAlienware(PollContext& ctx);  // Alienware AW920H headset on its 2.4 GHz dongle (413C:A515)
 void PollPressPlayIcarus(PollContext& ctx);  // ICARUS V2 Nearlink on its 7768:6434 receiver
 void PollScyrox(PollContext& ctx);        // Scyrox V12M on its 2.4 GHz receiver (395A:0006), read-only profile read
+void PollLogitechCenturion(PollContext& ctx);  // G PRO X 2 / G522 / ASTRO A20 X (046D:0AF7 / 0B18 / 0B35), Centurion on FFA0
+void PollLogitechG321(PollContext& ctx);       // G321 LIGHTSPEED (046D:0B39), FF00:0212 relay
+void PollSonyPulse3d(PollContext& ctx);        // PULSE 3D (054C:0D5E), Gold / Platinum wireless (12BA:0035 / 0050), listen-only
+void PollRazerKrakenV3Pro(PollContext& ctx);   // Kraken V3 Pro (1532:052C) over the dongle's serial port
+void PollHub5565Headsets(PollContext& ctx);    // MCHOSE X9 / V9 Turbo+, ATK N9 V2 (55 65 on FF90), before Kysona
+void PollHecateG5(PollContext& ctx);           // HECATE G5 Max (35BB:A00B receiver / A211 cable)
+void PollMojhon(PollContext& ctx);             // MOJHON gamepads (E2B7:122C), before the XInput fallback
+void PollAjazzAj200p(PollContext& ctx);        // AJAZZ AJ200 / AJ200P NL AI receivers (VID 363C)
+void PollSonixFefc(PollContext& ctx);          // AJAZZ AK820 MAX / AULA F87 Pro V2C on the SONiX 0C45:FEFC receiver
+void PollVgnTurbo(PollContext& ctx);           // VGN Dragonfly Turbo mice (391D "kc2"), before the VGN client
+void PollHidBatteryClass(PollContext& ctx);    // QCY H3 Pro (3654:4A55) through the Windows HID battery class
+void PollFnatic(PollContext& ctx);             // FNATIC BOLT (2F0E:0203 receiver / 0204 cable)
+void PollEweadnX23(PollContext& ctx);          // EWEADN X23 Pro (04F3:026F), listen-only
+void PollSteelSeriesOmni(PollContext& ctx);    // Arctis Nova Pro Omni (1038:2290 / 2270)
+void PollMotoBuds(PollContext& ctx);           // Motorola Moto Buds over RFCOMM, before the Bluetooth fallback
 // Fallbacks.
 void PollHeadsetControl(PollContext &ctx); // only if headsetcontrol.exe is installed
 std::wstring HidContainer(const std::wstring& path);  // container id of the physical device behind a HID path

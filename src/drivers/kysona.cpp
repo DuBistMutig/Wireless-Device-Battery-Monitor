@@ -136,6 +136,7 @@ std::wstring CleanName(std::wstring n, USHORT vid, USHORT pid) {
     }
     if (vid == 0x3770) return L"Hitscan Hyperlight";  // the receiver only calls itself "Hitscan USB Receiver"
     if (vid == 0x35BB) return L"HECATE mouse";
+    if (vid == 0x379A) return pid == 0x3328 ? L"HATOR Quasar 3 PRO" : pid == 0x0CEC ? L"HATOR Quasar 3 Ultra" : L"HATOR Quasar 3 Ultima";
     if (n.empty()) n = vid == 0x373B ? L"ATK wireless mouse" : L"Wireless mouse";
     return n;
 }
@@ -163,8 +164,10 @@ void PollKysona(PollContext& ctx) {
     std::vector<std::wstring> seenNames;
     KysonaEntries live, off;  // off: answered "not connected" this poll (PR #145, see kysona_hide.h)
     static KysonaEntries lastLive;
-    for (USHORT vendor : { (USHORT)0x3554, (USHORT)0x373B, (USHORT)0x3770, (USHORT)0x33E4, (USHORT)0x3710, (USHORT)0x35BB }) {
+    for (USHORT vendor : { (USHORT)0x3554, (USHORT)0x373B, (USHORT)0x3770, (USHORT)0x33E4, (USHORT)0x3710, (USHORT)0x35BB, (USHORT)0x379A }) {
         for (auto [vid, pid] : ctx.Products(vendor)) {
+            // HATOR (379A): only the Quasar 3 PRO / Ultra / Ultima receivers speak this protocol; the other 379A ids are Rongyuan receivers and keyboards.
+            if (vid == 0x379A && pid != 0x3328 && pid != 0x0CEC && pid != 0x3319) continue;
             // ATK N9 Pro / N9 Ultra headsets speak a serial protocol (atk_serial.cpp) and the ATK 8K Nano
             // dongle 1178 a Holtek feature-report protocol (atk_bitmouse.cpp); never send them mouse frames,
             // even when they stay unclaimed (ATK app holding the port, mouse asleep).

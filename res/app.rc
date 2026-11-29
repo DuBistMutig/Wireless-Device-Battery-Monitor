@@ -20,7 +20,10 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
+      VALUE "CompanyName", "BatteryHub contributors"
       VALUE "FileDescription", "BatteryHub"
+      VALUE "InternalName", "BatteryHub"
+      VALUE "LegalCopyright", "Copyright (C) 2026 BatteryHub contributors"
       VALUE "ProductName", "BatteryHub"
       VALUE "FileVersion", WB_VERSION_STRING
       VALUE "ProductVersion", WB_VERSION_STRING

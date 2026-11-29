@@ -32,6 +32,12 @@ std::wstring EstimatedRuntimeText(const std::wstring& key);
 void Show(HWND owner, const std::wstring& key, const std::wstring& displayName);
 // The in-memory sample store, for the device dashboard (PR #3946).
 const Store& GetStore();
+// Deletes every recorded reading of one device (reset measurements, delete or forget a device); false when the
+// file could not be rewritten (the readings are kept then).
+bool ClearDevice(const std::wstring& key);
+// Device keys with readings right now, and the newest reading's time of one (Unix seconds, 0 = none).
+std::set<std::wstring> Keys();
+long long LastReadingTime(const std::wstring& key);
 // The viewer's "Estimated time to empty" as text ("~2 d 5 h"), or empty when there is none.
 std::wstring TimeToEmpty(const std::wstring& key);
 } // namespace battery_history

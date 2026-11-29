@@ -46,7 +46,9 @@ bool Cloud3(const HidColl& c, DeviceStatus& s) {
     };
     std::vector<BYTE> r;
     if (!q(0x82, r)) return false;
-    s = Base(c.pid, (c.pid == 0x069F || c.pid == 0x0995) ? L"HyperX Cloud II Core Wireless" : L"HyperX Cloud III Wireless");
+    bool core = c.pid == 0x069F || c.pid == 0x0995 || c.pid == 0x0795;
+    // 0795 is the second id the Cloud II Core Wireless shows (e.g. while charging): one entry for both.
+    s = Base(c.pid == 0x0795 ? 0x0995 : c.pid, core ? L"HyperX Cloud II Core Wireless" : L"HyperX Cloud III Wireless");
     s.connected = r[2] != 0;
     if (s.connected) {
         if (q(0x8A, r)) s.charging = r[2] == 1;
@@ -194,6 +196,7 @@ bool HasteWireless(const HidColl& c, DeviceStatus& s) {
 
     s = Base(c.pid, c.pid == 0x0AB5 ? L"HyperX Pulsefire Haste 2 Core Wireless"
                  : c.pid == 0x0DA0 ? L"HyperX Pulsefire Haste 2 Mini"
+                 : c.pid == 0x06BF ? L"HyperX Pulsefire Saga Pro"
                  : L"HyperX Pulsefire Haste 2 Wireless");
     s.kind = DeviceKind::Mouse;
     s.connected = linked;
@@ -268,7 +271,7 @@ bool Cloud3S(const HidColl& c, DeviceStatus& s) {
     };
     std::vector<BYTE> r;
     if (!q(0x02, r)) return false;
-    s = Base(c.pid, L"HyperX Cloud III S Wireless");
+    s = Base(c.pid, c.pid == 0x03C6 ? L"HyperX Cloud Stinger 3 Wireless" : L"HyperX Cloud III S Wireless");
     s.connected = r[6] == 2;
     if (!s.connected) return true;
     if (q(0x06, r) && r[6] <= 100) s.percent = r[6];
@@ -339,10 +342,12 @@ struct Model {
 const Model kModels[] = {
     { 0x03F0, { 0x0FCC, 0x05B7, 0x0C9D }, [](const HidColl& c) { return c.outLen() == 62 && c.inLen() == 62; }, Cloud3 },
     // Cloud II Core Wireless: same 66 <cmd> protocol as Cloud III Wireless, 64-byte reports (HyperHeadset).
-    { 0x03F0, { 0x069F, 0x0995 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 62 && c.inLen() >= 62; }, Cloud3 },
+    // 0795: the same headset's second id (as listed by HyperHeadset and HaloBattery).
+    { 0x03F0, { 0x069F, 0x0995, 0x0795 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 62 && c.inLen() >= 62; }, Cloud3 },
     // Cloud III S: report 0C lives on the 64/64-byte collection, which Windows lists under usage page 01C0
     // (not a vendor page). The FF13 (62-byte) and FFC0 (32-byte) collections don't carry it.
-    { 0x03F0, { 0x06BE, 0x02CC }, [](const HidColl& c) { return c.outLen() == 64 && c.inLen() == 64; }, Cloud3S },
+    // Cloud Stinger 3 Wireless (03C6) answers the same exchange (confirmed on the headset by a user).
+    { 0x03F0, { 0x06BE, 0x02CC, 0x03C6 }, [](const HidColl& c) { return c.outLen() == 64 && c.inLen() == 64; }, Cloud3S },
     { 0x03F0, { 0x0696, 0x018B, 0x0D93, 0x0C8C }, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; }, Cloud2 },  // 0C8C: Cloud Flight for PS, device request #2561, untested
     { 0x0951, { 0x1718 }, [](const HidColl& c) { return c.outLen() == 62; }, Cloud2Kingston },
     // Cloud Flight S (0951:16EA / 16EB) shares the Cloud II Wireless read-only protocol.
@@ -359,7 +364,9 @@ const Model kModels[] = {
     }, HasteOriginal },
     // Pulsefire Haste 2 Wireless (0F98 tested, 0D97 untested), Haste 2 Core Wireless (0AB5 tested) and Haste 2 Mini
     // (0DA0 tested) dongles.
-    { 0x03F0, { 0x0AB5, 0x0D97, 0x0F98, 0x0DA0 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
+    // Pulsefire Saga Pro (06BF): the same NGENUITY "universal" 50 02 read (ngenuity-linux-cli's device table;
+    // tested on hardware by a user).
+    { 0x03F0, { 0x0AB5, 0x0D97, 0x0F98, 0x0DA0, 0x06BF }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
     // Pulsefire Dart dongle (Kingston): vendor collection FF00:0001 on MI_02, 65-byte reports on Windows.
     { 0x0951, { 0x16E1 }, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.outLen() >= 2 && c.inLen() >= 6;
@@ -368,7 +375,8 @@ const Model kModels[] = {
     { 0x03F0, { 0x0E90 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 3; }, CloudFlight },  // Cloud Flight (HP)
     // Cloud Stinger Core Wireless: PlayStation receivers (HP 0A93, Kingston 1713), the HP DTS receiver (0A8E), the
     // original Kingston receiver, and the Cloud Core Wireless DTS receiver (Kingston 173F)
-    { 0x03F0, { 0x0A93, 0x0A8E }, [](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == 0x0001 && c.featLen() >= 32; }, StingerCore },
+    // 0B93: another PlayStation receiver of the same headset, untested.
+    { 0x03F0, { 0x0A93, 0x0A8E, 0x0B93 }, [](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == 0x0001 && c.featLen() >= 32; }, StingerCore },
     { 0x0951, { 0x170B, 0x1713, 0x173F }, [](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == 0x0001 && c.featLen() >= 32; }, StingerCore },
 };
 

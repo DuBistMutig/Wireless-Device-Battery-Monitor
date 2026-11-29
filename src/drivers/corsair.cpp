@@ -21,7 +21,10 @@ namespace {
 
 const USHORT kVoidPids[] = { 0x1B1C, 0x1B27, 0x0A14, 0x0A16, 0x0A17, 0x0A1D, 0x0A1A, 0x1B2A, 0x1B23,
                              0x1B29, 0x0A55, 0x0A51, 0x0A52, 0x0A38, 0x0A4F, 0x0A2B, 0x0A75, 0x0A56 };
-const USHORT kBragiPids[] = { 0x2A08, 0x2A02, 0x0A97, 0x0A64, 0x0A62, 0x0A3E, 0x0A3D, 0x2B00 };
+// 2B22: the Scimitar Elite Wireless SE on its own USB cable (target 08 = the mouse itself; listed by
+// untested on the cable).
+// 1BDC / 1BA6: more Slipstream receivers with the same unnumbered GET.
+const USHORT kBragiPids[] = { 0x2A08, 0x2A02, 0x0A97, 0x0A64, 0x0A62, 0x0A3E, 0x0A3D, 0x2B00, 0x2B22, 0x1BDC, 0x1BA6 };
 
 // Corsair mice using the Compx battery protocol.
 struct CorsairCompxModel { USHORT pid; const wchar_t* name; };

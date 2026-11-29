@@ -110,9 +110,11 @@ BYTE NrfChecksum(const std::vector<BYTE>& frame) {
     return static_cast<BYTE>((kNrfSum - sum) & 0xFF);
 }
 
-bool NrfReadBattery(HidDev& device, int& percent) {
+// op 0x41 asks over a receiver, 0x01 on the M3 PRO's own cable (072D), whose reply has not been seen to carry
+// the trailing checksum (as read off Darmoshark's software in a USB capture). reply[5] != 0 = charging.
+bool NrfReadBattery(HidDev& device, int& percent, bool& charging, BYTE op = 0x41) {
     std::vector<BYTE> request(kNrfFrame + 1, 0);  // [0] = report id 0
-    request[1] = 0x41;
+    request[1] = op;
     request[3] = 0x81;
     request[4] = 0x01;
     request[kNrfFrame] = NrfChecksum(std::vector<BYTE>(request.begin() + 1, request.end()));
@@ -125,9 +127,11 @@ bool NrfReadBattery(HidDev& device, int& percent) {
     for (auto now = GetTickCount64(); now < deadline; now = GetTickCount64()) {
         const auto waitMs = static_cast<int>((std::min)(100ULL, deadline - now));
         if (device.Read(reply, waitMs) < static_cast<int>(kNrfFrame)) continue;
-        if (reply[0] != 0x41 || reply[2] != 0x8C || reply[3] != 0x01) continue;
-        if (reply[kNrfFrame - 1] != NrfChecksum(reply) || reply[6] > 100) continue;
+        if (reply[0] != op || reply[2] != 0x8C || reply[3] != 0x01) continue;
+        if (op == 0x41 && reply[kNrfFrame - 1] != NrfChecksum(reply)) continue;
+        if (reply[6] > 100 || (op == 0x01 && reply[6] == 0)) continue;
         percent = reply[6];
+        charging = reply[5] != 0;
         return true;
     }
     return false;
@@ -135,22 +139,34 @@ bool NrfReadBattery(HidDev& device, int& percent) {
 }  // namespace
 
 void PollDarmosharkNrf(PollContext& ctx) {
-    if (ctx.IsClaimed(kNrfVid, kNrfReceiver)) return;
-    for (const HidColl* coll : ctx.Find(kNrfVid, kNrfReceiver, [](const HidColl& c) {
-             return c.iface == 3 && c.page() == 0xFF0A && c.usage() == 1 &&
-                    c.inLen() == 65 && c.outLen() == 65;
-         })) {
-        HidDev device;
-        int percent = 0;
-        if (!device.Open(*coll) || !NrfReadBattery(device, percent)) continue;
+    // M3S Pro on the Nordic 1K receiver (0723, interface 3), and the M3 PRO on its receivers 0725 / 0734 and its
+    // USB cable 072D, which share one entry (the cable is asked first and claims the receivers).
+    struct Link { USHORT pid; BYTE op; bool m3pro; };
+    for (const Link& l : { Link{ 0x072D, 0x01, true }, Link{ kNrfReceiver, 0x41, false }, Link{ 0x0725, 0x41, true }, Link{ 0x0734, 0x41, true } }) {
+        if (ctx.IsClaimed(kNrfVid, l.pid)) continue;
+        for (const HidColl* coll : ctx.Find(kNrfVid, l.pid, [&l](const HidColl& c) {
+                 return (l.pid != kNrfReceiver || c.iface == 3) && c.page() == 0xFF0A && c.usage() == 1 &&
+                        c.inLen() == 65 && c.outLen() == 65;
+             })) {
+            HidDev device;
+            int percent = 0;
+            bool charging = false;
+            if (!device.Open(*coll) || !NrfReadBattery(device, percent, charging, l.op)) continue;
 
-        DeviceStatus status;
-        status.key = L"darmoshark:" + Hex4(kNrfVid) + L":" + Hex4(kNrfReceiver);
-        status.name = L"Darmoshark M3S Pro";
-        status.kind = DeviceKind::Mouse;
-        status.via = L"2.4 GHz receiver";
-        status.percent = percent;
-        ctx.Add(status, kNrfVid, kNrfReceiver);
-        return;
+            DeviceStatus status;
+            status.key = l.m3pro ? L"darmoshark:m3pro" : L"darmoshark:" + Hex4(kNrfVid) + L":" + Hex4(kNrfReceiver);
+            status.name = l.m3pro ? L"Darmoshark M3 PRO" : L"Darmoshark M3S Pro";
+            status.kind = DeviceKind::Mouse;
+            status.via = l.op == 0x01 ? L"USB cable" : L"2.4 GHz receiver";
+            status.percent = percent;
+            status.charging = l.m3pro && charging;
+            status.graceSec = l.m3pro ? 1800 : 0;
+            ctx.Add(status, kNrfVid, l.pid);
+            if (l.op == 0x01) {
+                ctx.Claim(kNrfVid, 0x0725);
+                ctx.Claim(kNrfVid, 0x0734);
+            }
+            break;
+        }
     }
 }

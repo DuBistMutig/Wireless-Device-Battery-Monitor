@@ -34,6 +34,11 @@ bool HidDev::Open(const HidColl& c) {
     return true;
 }
 void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
+// The VT3SE query (feature report out, input report back) is not exercised here: no 189F collection.
+bool HidDev::OpenReadOnly(const HidColl& c) { return Open(c); }
+bool HidDev::OpenFeatureOnly(const HidColl& c) { return Open(c); }
+void HidDev::Flush() {}
+bool HidDev::SetFeature(const std::vector<BYTE>&) { return false; }
 int HidDev::Read(std::vector<BYTE>& out, int timeoutMs) {
     assert(timeoutMs > 0 && timeoutMs <= 5000);
     auto& queue = reports[c_.path];
