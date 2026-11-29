@@ -32,6 +32,7 @@
 #include "battery_intelligence.h"
 #include "dashboard.h"
 #include "charge_estimate.h"
+#include "coarse_level.h"
 #include "i18n.h"
 #include "json_output.h"
 #include "labels.h"
@@ -743,7 +744,8 @@ Rgb Foreground() { return g_lightTaskbar ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 }
 Accent AccentFor(const DeviceStatus& s) { return g_brandColors ? BrandOf(s) : Accent::None; }
 
 // glyph != 0: the device's symbol with the level as the bar, instead of the number (option, PR #1632).
-HICON IconFor(int pct, bool charging, bool dim, Accent accent, wchar_t glyph = 0, int low = LOW_BATTERY) {
+HICON IconFor(int pct, bool charging, bool dim, Accent accent, wchar_t glyph = 0, int low = LOW_BATTERY,
+              const std::wstring& label = {}) {
     Rgb fg = Foreground();
     BrandColor bc = AccentColor(accent, g_lightTaskbar);
     Rgb bar = charging        ? Rgb{ 0, 170, 255 }
@@ -753,7 +755,7 @@ HICON IconFor(int pct, bool charging, bool dim, Accent accent, wchar_t glyph = 0
                               : Rgb{ 30, 190, 90 };
     Rgb text = (!charging && pct >= 0 && pct <= low) ? Rgb{ 240, 50, 60 } : fg;
     if (glyph) return RenderIcon(std::wstring(1, glyph), pct, fg, bar, dim, true);
-    std::wstring t = pct < 0 ? L"?" : std::to_wstring(pct);
+    std::wstring t = !label.empty() ? label : pct < 0 ? L"?" : std::to_wstring(pct);
     return RenderIcon(t, pct, text, bar, dim);
 }
 
@@ -1135,13 +1137,15 @@ void ApplyEntry(TrayEntry& e) {
     bool charging = s.connected && !s.asleep && s.charging && !s.full && shown < 100;
     Accent accent = AccentFor(s);
     const int warn = device_prefs::WarnLevel(s.key);
-    std::wstring sig = L"w" + std::to_wstring(warn) + L"|" + std::to_wstring(shown) + (charging ? L"c" : L"") + (dim ? L"d" : L"") + (g_lightTaskbar ? L"l" : L"k") +
+    // A coarse level ("Full", "Medium") is drawn as its first letter, never as a made-up number.
+    const std::wstring label = s.connected && s.percent >= 0 ? coarse_level::IconLabel(T(s.levelText)) : std::wstring();
+    std::wstring sig = L"w" + std::to_wstring(warn) + L"|" + std::to_wstring(shown) + label + (charging ? L"c" : L"") + (dim ? L"d" : L"") + (g_lightTaskbar ? L"l" : L"k") +
                        L"a" + std::to_wstring((int)accent) + (s.connected ? L"|on" : L"|off") +
                        (g_trayDeviceIcons ? L"|g" + std::to_wstring((int)s.kind) + (s.via == L"Bluetooth" ? L"b" : L"") : L"");
     if (sig != e.iconSig || !e.icon) {
         if (e.icon) DestroyIcon(e.icon);
         e.icon = s.connected ? IconFor(shown, charging, dim, accent,
-                                       g_trayDeviceIcons ? widget::DeviceGlyph(s.kind, s.via == L"Bluetooth") : 0, warn)
+                                       g_trayDeviceIcons ? widget::DeviceGlyph(s.kind, s.via == L"Bluetooth") : 0, warn, label)
                              : RenderIcon(L"\u00D7", -1, Foreground(), Foreground(), true);
         e.iconSig = sig;
     }

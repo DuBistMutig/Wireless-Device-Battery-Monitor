@@ -166,6 +166,10 @@ test: test-update-core test-update-win test-update-signature
 	./build/logitech_g735_driver_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Isrc tests/xenta_protocol_test.cpp src/drivers/xenta_protocol.cpp -o build/xenta_protocol_test.exe
 	./build/xenta_protocol_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/coarse_level_test.cpp -o build/coarse_level_test.exe
+	./build/coarse_level_test.exe
+	$(CXX) $(CXXFLAGS) tests/playstation_ds4_usb_test.cpp src/drivers/playstation.cpp -o build/playstation_ds4_usb_test.exe
+	./build/playstation_ds4_usb_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/incott_protocol_test.cpp -o build/incott_protocol_test.exe
 	./build/incott_protocol_test.exe
 	$(CXX) $(CXXFLAGS) -Isrc tests/incott_driver_test.cpp src/drivers/misc_mice.cpp src/drivers/xenta_protocol.cpp -o build/incott_driver_test.exe

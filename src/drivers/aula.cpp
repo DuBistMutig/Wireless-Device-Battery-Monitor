@@ -517,8 +517,11 @@ void PollAula(PollContext& ctx) {
                 s.name = mchose ? L"MCHOSE wireless keyboard" : L"AULA wireless keyboard";
             s.kind = DeviceKind::Keyboard;
             s.via = L"2.4 GHz receiver";
-            s.percent = level;
             s.charging = (r[6] >> 4) == 1;  // high nibble: AULA's 0x10 cable flag, M HUB's chargeStatus
+            // With the cable in, the level stays where it was when charging began (an F84 read 17% for as
+            // long as it was wired), so it is not shown: the tray keeps the last level with the charging
+            // mark. 100 with the cable in is shown, as fully charged.
+            if (!s.charging || level == 100) s.percent = level;
             // An idle keyboard sometimes misses the 4 s deadline (4 of 15 polls on an F75 that was awake);
             // keep the last value instead of dropping the keyboard until the next poll.
             s.graceSec = 1800;

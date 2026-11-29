@@ -38,6 +38,10 @@ void PollPlayStation(PollContext& ctx) {
                 if (c.pid == 0x0BA0 && r[at] == 0) break;  // wireless adapter without a controller
                 pct = cable ? (level >= 11 ? 100 : Clamp100(level * 10)) : Clamp100(level * 10 + 5);
                 charging = cable && level < 11;
+                // A real DS4 on USB is powered by that cable, so its cable bit is always set. Pads that only
+                // emulate a DS4 over their own 2.4 GHz dongle (GameSir Cyclone 2 in DS4 mode) leave the whole
+                // byte at 0, which read as a constant 5%: their level is unknown.
+                if (!bt && c.pid != 0x0BA0 && !cable) { pct = -1; charging = false; }
                 found = true;
             } else {
                 size_t at = r[0] == 0x01 ? 53 : r[0] == 0x31 ? 54 : 0;
