@@ -49,6 +49,10 @@ Please open an issue with:
 ### Rules for drivers
 
 - **Read-only:** only send requests that read state. Never change settings, lighting or modes.
+  The one exception is the opt-in **Headset controls (HeadsetControl)** option (off by default): it runs
+  `headsetcontrol.exe` with a fixed setting only when the user clicks it in a headset's menu
+  (`src/headset_settings.h`, `src/drivers/headsetcontrol.cpp`). Polling, drivers and anything automatic
+  stay read-only; don't add settings that are sent on a poll, a timer, at startup or on reconnect.
 - **Exact matching:** only talk to devices you recognise by vendor and product ID, or by a
   vendor-specific collection that is unique to the protocol.
 - **Always time out:** a missing device must not stall the poll for more than about a second.

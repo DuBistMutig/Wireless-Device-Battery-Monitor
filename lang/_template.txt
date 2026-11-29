@@ -467,3 +467,20 @@ They stay paired: press the home button to reconnect =
 Never disconnect this controller when idle =
 Controller disconnected =
 Disconnected {name} after {minutes} min idle =
+
+# Headset settings through HeadsetControl (opt-in)
+Headset controls (HeadsetControl) = 
+Headset settings = 
+Lights = 
+Sidetone = 
+High = 
+Auto power-off = 
+Never = 
+Voice prompts = 
+Equalizer preset = 
+Preset {number} = 
+HeadsetControl lists no settings for this headset = 
+Ticks show the last choice made here = 
+HeadsetControl was not found. = 
+{setting} changed on {name}. = 
+Could not change {setting} on {name}: {error} = 

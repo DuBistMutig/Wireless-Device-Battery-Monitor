@@ -125,6 +125,18 @@ Shortcuts are saved in `Software\WirelessBattery` (`Hotkeys`). Earlier `MicMuteH
 - **Exceptions:** *Never disconnect this controller when idle* in a controller's own submenu keeps that one connected.
 - With `--trace`, every controller watched, every disconnect and every failure is written to `%TEMP%\wirelessbattery-trace.log`.
 
+## Headset settings (HeadsetControl, opt-in)
+
+**Headset controls (HeadsetControl)** in the menu (off by default, `HeadsetControls`) adds a **Headset settings** submenu to each headset that the bundled [HeadsetControl](https://github.com/Sapd/HeadsetControl) recognises. It only lists what HeadsetControl reports the headset can do:
+
+- **Lights**: on / off (`-l`)
+- **Sidetone**: off / low / medium / high (`-s 0/32/64/128`, HeadsetControl scales this to the headset's own range)
+- **Auto power-off**: never / 10 / 30 / 60 / 90 min (`-i`)
+- **Voice prompts**: on / off (`-v`)
+- **Equalizer preset**: the headset's built-in presets (`-p`)
+
+This is the one exception to BatteryHub's read-only rule. Automatic polling stays read-only; a setting is sent only when you click it, as `headsetcontrol.exe -d VID:PID <option> <value>` with fixed values from the menu (hidden window, 15 s timeout, exit code checked), and a notification says whether it worked. Nothing is sent at startup, on a timer or after a reconnect. The capability list comes from the battery poll HeadsetControl already runs, so turning the option on sends no extra commands by itself. Most headsets don't report these values back, so the tick shows the last value chosen in BatteryHub, not a reading. With `--trace`, each command and its result are written to the trace log. A headset read by a built-in driver gets the submenu when HeadsetControl also lists exactly one headset with its vendor id.
+
 ## Supported devices
 
 Match your model, receiver VID:PID, connection mode and any firmware requirements to the table; `BatteryHub.exe --dump` shows the IDs. A brand name alone does not confirm support for every model. Hardware-test labels apply only to the stated devices and behaviors.
@@ -501,7 +513,7 @@ protocols. Bluetooth/UPower fallbacks, HeadsetControl and the remaining vendors 
 
 ## How it works
 
-Each vendor driver in [`src/drivers/`](src/drivers) recognises its devices by USB vendor and product ID, and only ever sends read-only battery queries. Unknown devices are never written to. The generic fallbacks (HID battery usage, Bluetooth, XInput, HeadsetControl) only look at devices no vendor driver has claimed.
+Each vendor driver in [`src/drivers/`](src/drivers) recognises its devices by USB vendor and product ID, and only ever sends read-only battery queries. Unknown devices are never written to. The only writes are the opt-in [headset settings](#headset-settings-headsetcontrol-opt-in), sent through HeadsetControl when you click one. The generic fallbacks (HID battery usage, Bluetooth, XInput, HeadsetControl) only look at devices no vendor driver has claimed.
 
 The taskbar widget is a layered child window of `Shell_TrayWnd`, placed left of `TrayNotifyWnd`. If Explorer restarts, it is re-created.
 
