@@ -34,11 +34,12 @@ bool QueryStatus(HidDev& d, bool cable, DeviceStatus& s) {
     if (!d.SetFeature(request)) return false;
     // Allow the reply to replace the receiver's previous feature response. An open vendor app
     // can leave unrelated replies here, so accept only this command's validated status frame.
-    do {
+    // At least 12 reads even when the timer tick or a busy CPU stretches each Sleep past 10 ms.
+    for (int attempt = 0; attempt < 12 || GetTickCount64() < deadline; ++attempt) {
         Sleep(10);
         std::vector<BYTE> r;
         if (d.GetFeature(0x51, r) && DecodeStatus(r, cable, s)) return true;
-    } while (GetTickCount64() < deadline);
+    }
     return false;
 }
 }  // namespace
