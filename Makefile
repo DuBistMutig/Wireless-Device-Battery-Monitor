@@ -224,6 +224,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/hotkey_model_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/headset_settings_test.cpp -o build/headset_settings_test.exe
 	./build/headset_settings_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/app_volume_test.cpp -o build/app_volume_test.exe
+	./build/app_volume_test.exe
 
 test-update-core:
 	@mkdir -p build

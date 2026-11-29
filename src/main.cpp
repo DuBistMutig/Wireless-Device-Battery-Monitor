@@ -54,6 +54,8 @@
 #include "headset_settings.h"
 #include "drivers/headsetcontrol.h"
 #include "now_playing.h"
+#include "app_volume.h"
+#include "volume_popup.h"
 #include "controller_idle.h"
 #include "controller_idle_model.h"
 
@@ -119,6 +121,7 @@ enum DeviceCmd : UINT {
 };
 constexpr UINT ID_INSTALL_OTHER = 850;   // "Install another version..."
 constexpr UINT ID_HEADSET_CONTROLS = 860;  // "Headset controls (HeadsetControl)", off by default
+constexpr UINT ID_APP_VOLUMES = 820;       // "App volumes..."
 // A headset's "Headset settings": ID_HSC_FIRST + device index * kSlotCount + headset_settings slot (first 64 devices).
 constexpr UINT ID_HSC_FIRST = 0xE000, HSC_MAX_DEVICES = 64;
 constexpr UINT ID_FORGET_FIRST = 900;    // "Forget a device": ID_FORGET_FIRST + 0..98
@@ -1138,6 +1141,9 @@ void OnHotkey(int id) {
         case hotkeys::Action::SwitchOutput:
         case hotkeys::Action::SwitchInput:
             SwitchDevice(b);
+            break;
+        case hotkeys::Action::AppVolumes:
+            volume_popup::ToggleMixer(g_inst);
             break;
     }
 }
@@ -2672,6 +2678,7 @@ void ShowMenu() {
         icons.SetLast(m, 0xE720);  // Microphone
     }
     AppendMenuW(m, MF_STRING | (g_headsetControls ? MF_CHECKED : 0), ID_HEADSET_CONTROLS, T(L"Headset controls (HeadsetControl)"));
+    AppendMenuW(m, MF_STRING, ID_APP_VOLUMES, T(L"App volumes..."));
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
     AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
@@ -2686,6 +2693,7 @@ void ShowMenu() {
     AppendMenuW(m, updateFlags, ID_AUTO_UPDATE, T(L"Automatically check for updates"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ID_EXIT, T(L"Exit"));
+    icons.Set(m, ID_APP_VOLUMES, false, 0xE767);     // Volume
     icons.Set(m, ID_REFRESH, false, 0xE72C);         // Refresh
     icons.Set(m, ID_REPORT, false, 0xE897);          // Help
     icons.Set(m, ID_REPORT_BUG, false, 0xEBE8);      // Bug
@@ -2734,6 +2742,7 @@ void ShowMenu() {
         case ID_HOTKEY_MIC: ToggleMuteShortcut(hotkeys::Action::MicMute); break;
         case ID_HOTKEY_DEAFEN: ToggleMuteShortcut(hotkeys::Action::Deafen); break;
         case ID_SHORTCUTS: OpenShortcuts(); break;
+        case ID_APP_VOLUMES: volume_popup::ToggleMixer(g_inst); break;
         case ID_SWITCH_OUTPUT: if (int i = FirstBinding(hotkeys::Action::SwitchOutput); i >= 0) SwitchDevice(g_bindings[i]); break;
         case ID_MIC_ICON: SetMicIcon(!g_micIcon); break;
         case ID_HEADSET_CONTROLS: g_headsetControls = !g_headsetControls; SaveBoolSetting(L"HeadsetControls", g_headsetControls); break;
@@ -3240,7 +3249,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:
             if (lp && !lstrcmpW((LPCWSTR)lp, L"ImmersiveColorSet")) {
                 bool light = ReadLightTaskbar();
-                if (light != g_lightTaskbar) { g_lightTaskbar = light; ApplyMenuTheme(light); RedrawAll(); widget::SetLightTheme(light); now_playing::SetLightTheme(light); }
+                if (light != g_lightTaskbar) { g_lightTaskbar = light; ApplyMenuTheme(light); RedrawAll(); widget::SetLightTheme(light); now_playing::SetLightTheme(light); volume_popup::SetLightTheme(light); }
                 else widget::RefreshAccent();  // accent on the taskbar turned on / off, or a new accent colour
             }
             return 0;
@@ -3257,6 +3266,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             widget::Destroy();
             dashboard::Close();
             now_playing::Disable();
+            volume_popup::Close();
+            app_volume::Shutdown();
             battery_intelligence::Shutdown();
             for (auto& src : g_sources) src->Stop();
             SetEvent(g_stopEvt);
@@ -3602,6 +3613,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     UpdateMicWatch();
     RefreshMic();
     if (LoadBoolSetting(L"NowPlayingPanel", false)) now_playing::Enable(inst, g_lightTaskbar, false);
+    volume_popup::SetLightTheme(g_lightTaskbar);
+    app_volume::Init();
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (!g_demo) {

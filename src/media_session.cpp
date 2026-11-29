@@ -310,7 +310,7 @@ void Publish(media_session::Snapshot s) {
         if (s.art != g_snap.art) s.artVersion = g_snap.artVersion + 1;
         else s.artVersion = g_snap.artVersion;
         bool same = s.active == g_snap.active && s.title == g_snap.title && s.artist == g_snap.artist && s.album == g_snap.album &&
-                    s.app == g_snap.app && s.playing == g_snap.playing && s.canPrevious == g_snap.canPrevious &&
+                    s.app == g_snap.app && s.appId == g_snap.appId && s.playing == g_snap.playing && s.canPrevious == g_snap.canPrevious &&
                     s.canPlayPause == g_snap.canPlayPause && s.canNext == g_snap.canNext && s.artVersion == g_snap.artVersion;
         if (same) return;
         g_snap = std::move(s);
@@ -388,7 +388,8 @@ DWORD WINAPI Worker(LPVOID) {
                 session->add_MediaPropertiesChanged(onProps, &tProps);
                 session->add_PlaybackInfoChanged(onPlayback, &tPlayback);
                 HSTRING id = nullptr;
-                cur.app = SUCCEEDED(session->get_SourceAppUserModelId(&id)) ? AppName(FromHString(id)) : L"";
+                cur.appId = SUCCEEDED(session->get_SourceAppUserModelId(&id)) ? FromHString(id) : L"";
+                cur.app = AppName(cur.appId);
             }
             flags |= kProps | kPlayback;
         }
