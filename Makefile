@@ -74,6 +74,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/nuphy_protocol_test.exe
 	$(CXX) $(CXXFLAGS) tests/maono_driver_test.cpp src/drivers/maono.cpp -o build/maono_driver_test.exe
 	./build/maono_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/hub_5565_headsets_test.cpp src/drivers/hub_5565_headsets.cpp -o build/hub_5565_headsets_test.exe
+	./build/hub_5565_headsets_test.exe
 	$(CXX) $(CXXFLAGS) tests/astro_driver_test.cpp src/drivers/astro.cpp -o build/astro_driver_test.exe
 	./build/astro_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/corsair_bragi_driver_test.cpp src/drivers/corsair.cpp -o build/corsair_bragi_driver_test.exe
