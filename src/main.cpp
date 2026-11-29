@@ -96,6 +96,8 @@ enum MenuId : UINT {
     ID_DEVICE_FIRST = 1000
 };
 constexpr UINT ID_NOW_PLAYING = 800;  // "Show what is playing on the taskbar" (Display settings)
+constexpr UINT ID_DISPLAYFUSION = 340;  // "Also on DisplayFusion taskbars" (in "Show the widget on")
+bool g_displayFusionBars = false;       // that option (off by default)
 enum DeviceCmd : UINT {
     DEV_TOGGLE, DEV_LEFT, DEV_RIGHT, DEV_RENAME, DEV_RESET_NAME, DEV_HISTORY,
     DEV_ALERT_FIRST = 6, DEV_ALERT_DEFAULT = DEV_ALERT_FIRST + 8, DEV_ALERT_OFF,
@@ -2329,7 +2331,8 @@ void ShowMenu() {
     // With more than one monitor: choose which taskbars show the widget (all, main only, or one monitor).
     auto monitors = widget::OtherMonitors();
     if (monitors.size() > 31) monitors.resize(31);
-    if (!monitors.empty()) {
+    const bool displayFusion = g_displayFusionBars || widget::DisplayFusionRunning();
+    if (!monitors.empty() || displayFusion) {
         HMENU sub = CreatePopupMenu();
         UINT f = MF_STRING | (g_wantWidget ? 0 : MF_GRAYED);
         AppendMenuW(sub, f, ID_MONITOR_ALL, T(L"All monitors"));
@@ -2348,6 +2351,10 @@ void ShowMenu() {
             checked = ID_MONITOR_FIRST + 31;
         }
         CheckMenuRadioItem(sub, ID_MONITOR_ALL, ID_MONITOR_FIRST + 31, checked, MF_BYCOMMAND);
+        if (displayFusion) {
+            AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(sub, f | (g_displayFusionBars ? MF_CHECKED : 0), ID_DISPLAYFUSION, T(L"Also on DisplayFusion taskbars"));
+        }
         AppendMenuW(display, MF_POPUP | (g_wantWidget ? 0 : MF_GRAYED), (UINT_PTR)sub, T(L"Show the widget on"));
         icons.SetLast(display, 0xE7F4);  // TVMonitor
     }
@@ -2516,6 +2523,11 @@ void ShowMenu() {
         case ID_LANG_AUTO: SetLanguage(L""); break;
         case ID_LANG_ADD: i18n::OpenUserFolder(); break;
         case ID_MONITOR_MAIN: SetWidgetMonitor(L"main"); break;
+        case ID_DISPLAYFUSION:
+            g_displayFusionBars = !g_displayFusionBars;
+            SaveBoolSetting(L"DisplayFusionTaskbars", g_displayFusionBars);
+            widget::SetDisplayFusionTaskbars(g_displayFusionBars);
+            break;
         case ID_BRAND_COLORS: SetBrandColors(!g_brandColors); break;
         case ID_STACKED: SetStacked(!g_stacked); break;
         case ID_PERCENT_SIGN: SetShowPercentSign(!g_showPercentSign); break;
@@ -3289,6 +3301,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     widget::SetBackground(g_widgetBackground);  // remembered by the widget across re-creation
     i18n::Init();
     g_widgetMonitor = LoadWidgetMonitor();
+    g_displayFusionBars = LoadBoolSetting(L"DisplayFusionTaskbars", false);
+    widget::SetDisplayFusionTaskbars(g_displayFusionBars);
     widget::SetMonitorChoice(g_widgetMonitor);
     LoadHidden();
     LoadOrder();

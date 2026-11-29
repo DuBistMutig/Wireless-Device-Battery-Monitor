@@ -104,6 +104,11 @@ int TaskbarCount();
 // Which taskbars show the strip: L"all" (default), L"main", or the id of one other monitor from
 // OtherMonitors() (then only that monitor shows it). Kept across Create/Destroy.
 void SetMonitorChoice(const std::wstring& choice);
+// Also treat DisplayFusion's own taskbars (on monitors without a Windows taskbar) as other monitors' taskbars
+// (opt-in, off by default; kept across Create/Destroy). Does nothing while DisplayFusion is not running.
+void SetDisplayFusionTaskbars(bool on);
+// True while DisplayFusion shows at least one of its taskbars (whether or not the option above is on).
+bool DisplayFusionRunning();
 struct MonitorOption {
     std::wstring id;     // lasting monitor identity, stored in the settings
     std::wstring label;  // "Display 3 (right)"

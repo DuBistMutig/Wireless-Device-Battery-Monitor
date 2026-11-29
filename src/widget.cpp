@@ -1252,6 +1252,8 @@ void HideMirror(Mirror& m) {
 // The window's own visible flag (IsWindowVisible() is also false while the taskbar itself is hidden).
 bool Shown(HWND w) { return (GetWindowLongW(w, GWL_STYLE) & WS_VISIBLE) != 0; }
 
+bool IsDisplayFusionTaskbar(HWND w);
+
 // Places a mirror left of its taskbar's clock (and left of the Widgets button if present), or hides it
 // when that spot is unknown or taken by task buttons: never guess and cover something.
 // On a vertical (left / right) taskbar the same happens along the bar's length: the mirror sits above
@@ -1335,6 +1337,11 @@ void PositionMirror(Mirror& m) {
         Lo(tr, v) > Lo(bar, v) && Hi(tr, v) <= Hi(bar, v) && Hi(tr, v) > Lo(tr, v) &&
         Hi(tr, !v) > Lo(bar, !v) && Lo(tr, !v) < Hi(bar, !v)) {
         right = Lo(tr, v);
+        known = true;
+    } else if (IsDisplayFusionTaskbar(m.bar)) {
+        // DisplayFusion draws its buttons and clock itself (no child windows to measure): stay clear of the
+        // clock and "show desktop" area at the end of the bar (the SecondaryTaskbarOffset value fine-tunes it).
+        right = Hi(bar, v) - Px(v ? 72 : 96);
         known = true;
     } else if (!IsXamlTaskbar(m.bar)) {  // Windows 10: the clock is a real child window (absent when it is turned off)
         HWND clock = FindWindowExW(m.bar, nullptr, L"ClockButton", nullptr);
@@ -1421,11 +1428,51 @@ void SetMeasureMirrors(bool on) {
     if (changed && on && g_wbWake) SetEvent(g_wbWake);  // measure the new taskbar now, not in 5 s
 }
 
+// DisplayFusion (opt-in, untested without DisplayFusion): its own taskbars on the other monitors are top-level
+// windows of class "DFTaskbar:<GUID>" (a new GUID each time DisplayFusion starts; its start button is
+// "DFTaskbarStartButtonV2:<GUID>") in DisplayFusion.exe, docked to the monitor's edge as app bars.
+bool g_displayFusion = false;
+
+bool IsDisplayFusionTaskbar(HWND w) {
+    wchar_t cls[64] = {};
+    if (!GetClassNameW(w, cls, ARRAYSIZE(cls)) || wcsncmp(cls, L"DFTaskbar:", 10)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!p) return false;
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = MAX_PATH;
+    bool ok = QueryFullProcessImageNameW(p, 0, path, &n);
+    CloseHandle(p);
+    if (!ok) return false;
+    const wchar_t* exe = wcsrchr(path, L'\\');
+    return !_wcsicmp(exe ? exe + 1 : path, L"DisplayFusion.exe");
+}
+
+// DisplayFusion's visible taskbars. Only looked for while that option is on (or `always`, for the menu).
+std::vector<HWND> DisplayFusionTaskbars(bool always = false) {
+    std::vector<HWND> out;
+    if (!g_displayFusion && !always) return out;
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+        if (IsWindowVisible(w) && IsDisplayFusionTaskbar(w)) reinterpret_cast<std::vector<HWND>*>(lp)->push_back(w);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+
 std::vector<HWND> SecondaryTaskbars() {
     std::vector<HWND> out;
     for (HWND t = FindWindowExW(nullptr, nullptr, L"Shell_SecondaryTrayWnd", nullptr); t;
          t = FindWindowExW(nullptr, t, L"Shell_SecondaryTrayWnd", nullptr)) {
         if (IsWindowVisible(t)) out.push_back(t);  // horizontal or vertical: PositionMirror handles both
+    }
+    // DisplayFusion's taskbars count as secondary ones, except on a monitor that already has a Windows taskbar
+    // (the main one, or Windows' own secondary taskbar left on), so no monitor gets two strips.
+    for (HWND d : DisplayFusionTaskbars()) {
+        HMONITOR mon = MonitorFromWindow(d, MONITOR_DEFAULTTONULL);
+        bool taken = !mon || (g_taskbar && MonitorFromWindow(g_taskbar, MONITOR_DEFAULTTONULL) == mon);
+        for (HWND t : out) taken |= MonitorFromWindow(t, MONITOR_DEFAULTTONULL) == mon;
+        if (!taken) out.push_back(d);
     }
     return out;
 }
@@ -2328,6 +2375,14 @@ void SetMonitorChoice(const std::wstring& choice) {
     if (g_wnd) Reposition();
 }
 
+void SetDisplayFusionTaskbars(bool on) {
+    g_displayFusion = on;
+    SyncMirrors();
+    if (g_wnd) Reposition();
+}
+
+bool DisplayFusionRunning() { return !DisplayFusionTaskbars(true).empty(); }
+
 int FindMonitor(const std::vector<std::wstring>& ids, const std::wstring& choice) {
     for (size_t i = 0; i < ids.size(); i++)
         if (ids[i] == choice) return (int)i;
@@ -2401,7 +2456,8 @@ std::wstring MonitorIdAt(POINT pt) {
     HWND under = GetAncestor(WindowFromPoint(pt), GA_ROOT);
     wchar_t cls[32] = {};
     if (!under || !GetClassNameW(under, cls, ARRAYSIZE(cls))) return L"";
-    if (wcscmp(cls, L"Shell_TrayWnd") && wcscmp(cls, L"Shell_SecondaryTrayWnd")) return L"";
+    if (wcscmp(cls, L"Shell_TrayWnd") && wcscmp(cls, L"Shell_SecondaryTrayWnd") && !(g_displayFusion && IsDisplayFusionTaskbar(under)))
+        return L"";
     return MonitorId(under);
 }
 
