@@ -17,6 +17,7 @@ struct Snapshot {
     std::wstring artist;       // artist, or the channel / show (may be empty)
     std::wstring album;
     std::wstring app;          // the source app's display name ("Google Chrome", "Spotify")
+    std::wstring appId;        // its AppUserModelID ("Chrome", "Spotify.exe", "SpotifyAB.SpotifyMusic_...!Spotify")
     bool playing = false;
     bool canPrevious = false, canPlayPause = false, canNext = false;
     // Cover art, square, premultiplied BGRA, top-down; empty when the source has none.

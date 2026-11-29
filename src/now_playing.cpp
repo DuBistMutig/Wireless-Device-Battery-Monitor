@@ -1,7 +1,11 @@
 #include "now_playing.h"
 
+#include "app_volume.h"
 #include "i18n.h"
 #include "media_session.h"
+#include "volume_popup.h"
+
+#include <commctrl.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +16,7 @@
 namespace {
 
 constexpr UINT WM_MEDIA = WM_APP + 1;  // from media_session: the snapshot changed
+constexpr UINT WM_APPVOL = WM_APP + 2;  // from app_volume: an app's volume or the list of apps changed
 constexpr UINT_PTR kPlaceTimer = 1;    // follows the battery strip / tray and survives an Explorer restart, every second
 constexpr ULONGLONG kNoteMs = 5000;    // how long "Nothing playing" shows after the strip is turned on
 const wchar_t* kClass = L"WirelessBatteryNowPlaying";
@@ -24,7 +29,7 @@ ULONGLONG g_noteUntil;  // show "Nothing playing" until then, so turning the str
 media_session::Snapshot g_snap;
 
 // Layout of the last render (strip pixels), for hit testing.
-enum Button { kNone = -1, kPrev, kPlay, kNext, kButtons };
+enum Button { kNone = -1, kPrev, kPlay, kNext, kVolume, kButtons };  // kVolume: only while the playing app has sound
 RECT g_buttons[kButtons];
 bool g_buttonOn[kButtons];
 int g_hot = kNone, g_pressed = kNone;
@@ -211,6 +216,58 @@ bool EnsureWindow() {
     return g_wnd != nullptr;
 }
 
+// ---- the playing app's volume (speaker button, mouse wheel, tooltip) ---------------------------
+// The media source is matched to its app's audio sessions by process (app_volume::MatchMedia); without a
+// match the button is left out.
+std::wstring g_volKey, g_volName;  // the matched app (app_volume key, shown name); "" = none
+int g_volPct = -1;                 // its volume, 0..100
+bool g_volMuted;
+int g_volPending = -1;             // set by the wheel, shown until Windows reports it back
+ULONGLONG g_volPendingUntil;
+int g_wheelRemainder;
+HWND g_tip;
+
+void MatchVolume() {
+    app_volume::Snapshot v = app_volume::Get();
+    int i = g_snap.active ? app_volume::MatchMedia(g_snap.appId, g_snap.app, v.apps) : -1;
+    g_volKey = i >= 0 ? v.apps[(size_t)i].key : L"";
+    g_volName = i >= 0 ? v.apps[(size_t)i].name : L"";
+    g_volPct = i >= 0 ? app_volume::ToPercent(v.apps[(size_t)i].volume) : -1;
+    g_volMuted = i >= 0 && v.apps[(size_t)i].muted;
+    if (g_volPending >= 0 && (GetTickCount64() > g_volPendingUntil || g_volPending == g_volPct)) g_volPending = -1;
+    if (g_volPending >= 0) g_volPct = g_volPending;
+}
+
+std::wstring VolumeTip() {
+    std::wstring name = g_volName.empty() ? g_snap.app : g_volName;
+    if (g_volMuted) return TF(L"{app}: muted", { { L"app", name } });
+    return TF(L"{app} volume: {percent}%", { { L"app", name }, { L"percent", std::to_wstring(std::max(0, g_volPct)) } });
+}
+
+// The tooltip over the speaker button: made with the strip, follows the button and the level.
+void UpdateTip(const RECT& button, bool on) {
+    if (!g_wnd) return;
+    if (!g_tip) {
+        g_tip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TRANSPARENT, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0,
+                                nullptr, nullptr, g_inst, nullptr);
+        if (!g_tip) return;
+        TTTOOLINFOW ti{ sizeof(ti) };
+        ti.uFlags = TTF_SUBCLASS;
+        ti.hwnd = g_wnd;
+        ti.uId = 1;
+        ti.lpszText = const_cast<wchar_t*>(L"");
+        SendMessageW(g_tip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+    }
+    std::wstring text = on ? VolumeTip() : L"";
+    TTTOOLINFOW ti{ sizeof(ti) };
+    ti.hwnd = g_wnd;
+    ti.uId = 1;
+    ti.rect = on ? button : RECT{};
+    SendMessageW(g_tip, TTM_NEWTOOLRECTW, 0, (LPARAM)&ti);
+    ti.lpszText = const_cast<wchar_t*>(text.c_str());
+    SendMessageW(g_tip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti);
+}
+
 void Render() {
     if (!g_enabled || !EnsureWindow()) return;
     if (!Wanted()) { Hide(); return; }
@@ -229,7 +286,9 @@ void Render() {
     const int H = client.bottom;
     const int art = std::max(Px(16), std::min(Px(36), H - Px(10)));
     const int textW = Px(message ? 110 : 150), bw = Px(30), gap = Px(8);
-    const int W = message ? Px(4) + Px(20) + Px(6) + textW : Px(4) + art + gap + textW + Px(4) + 3 * bw + Px(2);
+    MatchVolume();
+    const int buttons = message ? 0 : g_volKey.empty() ? 3 : 4;
+    const int W = message ? Px(4) + Px(20) + Px(6) + textW : Px(4) + art + gap + textW + Px(4) + buttons * bw + Px(2);
     Canvas cv(W, H);
     // Nearly invisible fill so the whole strip takes the mouse (fully transparent pixels let clicks through).
     for (auto& p : cv.px) p = 0x01000000u;
@@ -258,13 +317,15 @@ void Render() {
         Text(cv, g_snap.title.empty() ? g_snap.app : g_snap.title, title, fg, RECT{ tx, ty, tx + textW, ty + lineT }, DT_LEFT | DT_TOP);
         Text(cv, second, body, sub, RECT{ tx, ty + lineT, tx + textW, ty + lineT + lineB }, DT_LEFT | DT_TOP);
         // previous / play-pause / next
-        const wchar_t glyphs[kButtons] = { 0xE892, (wchar_t)(g_snap.playing ? 0xE769 : 0xE768), 0xE893 };  // Previous, Pause / Play, Next
+        const wchar_t vol = g_volMuted ? 0xE74F : g_volPct <= 0 ? 0xE992 : g_volPct < 34 ? 0xE993 : g_volPct < 67 ? 0xE994 : 0xE995;
+        const wchar_t glyphs[kButtons] = { 0xE892, (wchar_t)(g_snap.playing ? 0xE769 : 0xE768), 0xE893, vol };  // Previous, Pause / Play, Next, Volume
         g_buttonOn[kPrev] = g_snap.canPrevious;
         g_buttonOn[kPlay] = g_snap.canPlayPause;
         g_buttonOn[kNext] = g_snap.canNext;
+        g_buttonOn[kVolume] = !g_volKey.empty();
         const int bh = std::min(H - Px(8), Px(32)), by = (H - bh) / 2;
         int bx = tx + textW + Px(4);
-        for (int i = 0; i < kButtons; i++) {
+        for (int i = 0; i < buttons; i++) {
             g_buttons[i] = RECT{ bx, by, bx + bw, by + bh };
             if (g_buttonOn[i] && (g_hot == i || g_pressed == i))
                 cv.Round(bx, by, bw, bh, Px(4), plate, g_pressed == i ? (g_light ? 0.06 : 0.05) : (g_light ? 0.09 : 0.11));
@@ -273,6 +334,7 @@ void Render() {
         }
     }
     for (HFONT f : { icons, bigIcon, title, body }) DeleteObject(f);
+    UpdateTip(g_buttons[kVolume], !message && g_buttonOn[kVolume]);
 
     // Place it: right edge against the battery strip / tray, in taskbar client coordinates.
     POINT p{ edge, barRect.top };
@@ -363,7 +425,14 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             int b = g_pressed;  // read first: ReleaseCapture sends WM_CAPTURECHANGED, which clears it
             ReleaseCapture();
             g_pressed = kNone;
-            if (b != kNone) {
+            if (b == kVolume) {
+                if (ButtonAt(p) == b) {
+                    RECT r = g_buttons[kVolume];
+                    MapWindowPoints(h, nullptr, reinterpret_cast<POINT*>(&r), 2);
+                    volume_popup::ToggleApp(g_inst, g_volKey, r);
+                }
+                Render();
+            } else if (b != kNone) {
                 if (ButtonAt(p) == b)
                     media_session::Send(b == kPrev ? media_session::Command::Previous
                                         : b == kNext ? media_session::Command::Next
@@ -375,7 +444,19 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CAPTURECHANGED:
             g_pressed = kNone;
             return 0;
+        case WM_MOUSEWHEEL:  // the playing app's volume, anywhere over the strip
+            if (!g_volKey.empty() && g_volPct >= 0) {
+                int pct = app_volume::ApplyWheel(g_volPct, GET_WHEEL_DELTA_WPARAM(wp), g_wheelRemainder);
+                if (pct != g_volPct) {
+                    app_volume::SetVolume(g_volKey, app_volume::ToScalar(pct));
+                    g_volPending = pct;
+                    g_volPendingUntil = GetTickCount64() + 1500;
+                    Render();
+                }
+            }
+            return 0;
         case WM_DESTROY:
+            if (g_tip) { DestroyWindow(g_tip); g_tip = nullptr; }
             if (h == g_wnd) {
                 g_wnd = nullptr;
                 g_bar = nullptr;
@@ -389,8 +470,16 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 // hidden or being re-created after an Explorer restart.
 HWND g_sink;
 LRESULT CALLBACK SinkProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_MEDIA) {
-        g_snap = media_session::Get();
+    if (msg == WM_MEDIA || msg == WM_APPVOL) {
+        if (msg == WM_MEDIA) {
+            g_snap = media_session::Get();
+        } else {  // another app's level changed, or apps came and went: redraw only if the playing app's did
+            std::wstring key = g_volKey;
+            int pct = g_volPct;
+            bool muted = g_volMuted;
+            MatchVolume();
+            if (key == g_volKey && pct == g_volPct && muted == g_volMuted) return 0;
+        }
         Render();
         return 0;
     }
@@ -429,6 +518,7 @@ void Enable(HINSTANCE inst, bool lightTheme, bool announce) {
     g_snap = media_session::Snapshot{};
     SetTimer(g_sink, 1, 2000, nullptr);
     media_session::Start(g_sink, WM_MEDIA);
+    app_volume::Subscribe(g_sink, WM_APPVOL);
     Render();
 }
 
@@ -436,6 +526,7 @@ void Disable() {
     if (!g_enabled) return;
     g_enabled = false;
     media_session::Stop();
+    app_volume::Unsubscribe(g_sink);
     if (g_sink) KillTimer(g_sink, 1);
     if (g_wnd && IsWindow(g_wnd)) DestroyWindow(g_wnd);
     g_wnd = g_bar = nullptr;
