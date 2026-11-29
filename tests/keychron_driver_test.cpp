@@ -463,5 +463,12 @@ int main() {
     assert((writes == std::vector<std::vector<BYTE>>{ kRawAskSlots, kRawAskQmk }));
     assert(ctx.out.size() == 1 && ctx.out[0].key == L"keychron-kb:0A50" && ctx.out[0].name == L"Keychron K5 Max");
     assert(ctx.out[0].percent == 52 && ctx.out[0].millivolts == 3743 && ctx.out[0].charging);
+
+    // K8 Max (3434:0A80) behind the Keychron Link: B2 names the slot, A4 reads the patched firmware.
+    ctx = PollAll({ RawCollection(0xD030) }, { { { 0xB2, 0x00 }, RawReply({ 0xB2, 0x01, 0x34, 0x34, 0x80, 0x0A, 0x01 }) },
+                                               { { 0xA4, 0x00 }, RawReply({ 0xA4, 64, 0xD0, 0x0E, 0 }) } });
+    assert((writes == std::vector<std::vector<BYTE>>{ kRawAskSlots, kRawAskQmk }));
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"keychron-kb:0A80" && ctx.out[0].name == L"Keychron K8 Max");
+    assert(ctx.out[0].via == L"2.4 GHz receiver" && ctx.out[0].percent == 64 && ctx.out[0].millivolts == 3792 && !ctx.out[0].charging);
     std::puts("Keychron driver tests passed (4K Link, 8K Nordic, 1K receiver, Ultra-Link 8K, Ultra 8K keyboard, no battery, filtering).");
 }

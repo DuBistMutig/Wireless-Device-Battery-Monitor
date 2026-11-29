@@ -54,6 +54,14 @@ const wchar_t* UltraKeyboardName(USHORT pid) {
     return nullptr;
 }
 
+// QMK wireless keyboards (KC_GET_BATTERY patch) by their USB product id (keyboard.json "pid" in
+// Keychron/qmk_firmware): K5 Max 0A50-0A58; K8 Max 0A80-0A85 (ANSI/ISO/JIS, RGB then white).
+const wchar_t* QmkKeyboardName(USHORT pid) {
+    if (pid >= 0x0A50 && pid <= 0x0A58) return L"Keychron K5 Max";
+    if (pid >= 0x0A80 && pid <= 0x0A85) return L"Keychron K8 Max";
+    return L"Keychron keyboard";
+}
+
 // Sends a 32-byte request to the receiver's raw HID interface and waits for a reply starting with `cmd`.
 bool LinkQuery(HidDev& d, BYTE cmd, std::vector<BYTE>& r, int timeoutMs) {
     std::vector<BYTE> req(33, 0);  // report id 0 (unnumbered) + 32 bytes
@@ -98,7 +106,7 @@ void PollKeychronLinkKeyboard(PollContext& ctx, USHORT vid, USHORT pid) {
         if (r[1] > 100) return;
         DeviceStatus s;
         s.key = L"keychron-kb:" + Hex4(kbPid);  // same key over the receiver and the cable
-        s.name = (kbPid >= 0x0A50 && kbPid <= 0x0A58) ? L"Keychron K5 Max" : L"Keychron keyboard";
+        s.name = QmkKeyboardName(kbPid);
         s.kind = DeviceKind::Keyboard;
         s.via = viaLink ? L"2.4 GHz receiver" : L"USB cable";
         s.percent = r[1];
