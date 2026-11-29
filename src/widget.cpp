@@ -602,17 +602,6 @@ bool FarLeftX(HWND bar, int width, int& x) {
     return ok;
 }
 
-void ApplyTipTheme() {
-    if (!g_tip) return;
-    using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
-    static HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    static auto setTheme = ux ? (SetWindowThemeFn)GetProcAddress(ux, "SetWindowTheme") : nullptr;
-    if (setTheme) {
-        setTheme(g_tip, g_light ? L"Explorer" : L"DarkMode_Explorer", nullptr);
-        SendMessageW(g_tip, WM_THEMECHANGED, 0, 0);
-    }
-}
-
 wchar_t Glyph(DeviceKind k, bool bluetooth) {
     switch (k) {
         case DeviceKind::Headset:  return 0xE7F6;  // Headphone
@@ -699,6 +688,54 @@ Mask RenderMask(const std::wstring& s, HFONT font, bool darkOnLight) {
 }
 
 struct Rgb { int r, g, b; };
+
+// The taskbar's colour while "Show accent colour on Start and taskbar" is on (false when it is off): the
+// shade Windows keeps for Start and the taskbar, so the hover card and tooltip can match the bar like the
+// notification area's flyouts do. Read on use, so it follows the setting without a restart.
+bool TaskbarAccent(Rgb& c) {
+    DWORD v = 0, sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"ColorPrevalence", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS || !v)
+        return false;
+    const wchar_t* accent = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, accent, L"StartColorMenu", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS) {
+        c = { GetRValue(v), GetGValue(v), GetBValue(v) };  // stored as 0xAABBGGRR
+        return true;
+    }
+    BYTE pal[32]{};
+    sz = sizeof(pal);
+    if (RegGetValueW(HKEY_CURRENT_USER, accent, L"AccentPalette", RRF_RT_REG_BINARY, nullptr, pal, &sz) == ERROR_SUCCESS && sz >= 20) {
+        c = { pal[16], pal[17], pal[18] };  // the first dark shade of the accent
+        return true;
+    }
+    return false;
+}
+bool IsBright(Rgb c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 150; }
+Rgb Mix(Rgb a, Rgb b, int pctB) {
+    return { a.r + (b.r - a.r) * pctB / 100, a.g + (b.g - a.g) * pctB / 100, a.b + (b.b - a.b) * pctB / 100 };
+}
+
+// The plain tooltip (hover card off): the theme's light / dark look, or the taskbar's accent colour with
+// readable text while that is shown on the taskbar (themed tooltips ignore custom colours, so the theme is
+// dropped for that).
+void ApplyTipTheme() {
+    if (!g_tip) return;
+    using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
+    static HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static auto setTheme = ux ? (SetWindowThemeFn)GetProcAddress(ux, "SetWindowTheme") : nullptr;
+    if (!setTheme) return;
+    Rgb bg;
+    if (TaskbarAccent(bg)) {
+        Rgb fg = IsBright(bg) ? Rgb{ 27, 27, 27 } : Rgb{ 255, 255, 255 };
+        setTheme(g_tip, L"", L"");
+        SendMessageW(g_tip, TTM_SETTIPBKCOLOR, RGB(bg.r, bg.g, bg.b), 0);
+        SendMessageW(g_tip, TTM_SETTIPTEXTCOLOR, RGB(fg.r, fg.g, fg.b), 0);
+    } else {
+        setTheme(g_tip, g_light ? L"Explorer" : L"DarkMode_Explorer", nullptr);
+    }
+    SendMessageW(g_tip, WM_THEMECHANGED, 0, 0);
+}
 
 struct Canvas {
     int w, h;
@@ -1614,14 +1651,19 @@ void ShowCard(HWND strip, int item) {
     HWND bar = GetParent(strip);
     g_dpiBar = bar;  // Px() at the DPI of the monitor the strip is on
 
-    Rgb bg = g_light ? Rgb{ 249, 249, 249 } : Rgb{ 44, 44, 44 };
-    Rgb border = g_light ? Rgb{ 222, 222, 222 } : Rgb{ 66, 66, 66 };
-    Rgb fg = g_light ? Rgb{ 27, 27, 27 } : Rgb{ 242, 242, 242 };
-    Rgb sub = g_light ? Rgb{ 96, 96, 96 } : Rgb{ 170, 170, 170 };
-    Rgb track = g_light ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 };
-    Rgb red = g_light ? Rgb{ 196, 30, 40 } : Rgb{ 255, 90, 90 };
-    Rgb charge = g_light ? Rgb{ 0, 120, 212 } : Rgb{ 96, 205, 255 };
-    Rgb green = g_light ? Rgb{ 16, 124, 16 } : Rgb{ 108, 203, 95 };
+    // With the accent colour shown on the taskbar the card takes that colour, like the notification area's
+    // flyouts; its text and marks are then light or dark by how bright the accent is.
+    Rgb accentBg;
+    const bool accented = TaskbarAccent(accentBg);
+    const bool light = accented ? IsBright(accentBg) : g_light;
+    Rgb fg = light ? Rgb{ 27, 27, 27 } : Rgb{ 242, 242, 242 };
+    Rgb bg = accented ? accentBg : light ? Rgb{ 249, 249, 249 } : Rgb{ 44, 44, 44 };
+    Rgb border = accented ? Mix(accentBg, fg, 22) : light ? Rgb{ 222, 222, 222 } : Rgb{ 66, 66, 66 };
+    Rgb sub = accented ? Mix(fg, accentBg, 30) : light ? Rgb{ 96, 96, 96 } : Rgb{ 170, 170, 170 };
+    Rgb track = light ? Rgb{ 0, 0, 0 } : Rgb{ 255, 255, 255 };
+    Rgb red = light ? Rgb{ 196, 30, 40 } : Rgb{ 255, 90, 90 };
+    Rgb charge = light ? Rgb{ 0, 120, 212 } : Rgb{ 96, 205, 255 };
+    Rgb green = light ? Rgb{ 16, 124, 16 } : Rgb{ 108, 203, 95 };
     HFONT icons = MakeFont(Px(18), FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets");
     HFONT title = MakeFont(Px(14), FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI");
     HFONT big = MakeFont(Px(28), FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI");
@@ -1673,7 +1715,7 @@ void ShowCard(HWND strip, int item) {
         pct = it.percent;
         barAlpha = it.dim ? 150 : 255;  // asleep / last known value: same colours, a little faded
         barColor = it.low ? red : it.charging ? charge : it.full ? green
-                 : it.accent != Accent::None ? Rgb{ AccentColor(it.accent, g_light).r, AccentColor(it.accent, g_light).g, AccentColor(it.accent, g_light).b }
+                 : it.accent != Accent::None ? Rgb{ AccentColor(it.accent, light).r, AccentColor(it.accent, light).g, AccentColor(it.accent, light).b }
                  : green;
         barY = y;
         y += Px(6) + Px(12);
@@ -1707,7 +1749,7 @@ void ShowCard(HWND strip, int item) {
         y += pad - Px(2);
         // the icon goes first, drawn in the device's colour like the strip
         lines.insert(lines.begin(), Line{ std::move(glyph), it.accent != Accent::None
-                                              ? Rgb{ AccentColor(it.accent, g_light).r, AccentColor(it.accent, g_light).g, AccentColor(it.accent, g_light).b }
+                                              ? Rgb{ AccentColor(it.accent, light).r, AccentColor(it.accent, light).g, AccentColor(it.accent, light).b }
                                               : fg, pad, glyphY });
     }
     W = std::min(W, maxW);
@@ -1723,7 +1765,7 @@ void ShowCard(HWND strip, int item) {
     FillRound(cv, 1, 1, W - 2, H - 2, std::max(1, radius - 1), bg, 255);
     if (barY >= 0) {
         int bw = W - 2 * pad, bh = Px(6);
-        FillRound(cv, pad, barY, bw, bh, bh / 2, track, g_light ? 28 : 40);
+        FillRound(cv, pad, barY, bw, bh, bh / 2, track, light ? 28 : 40);
         if (pct > 0) FillRound(cv, pad, barY, std::max(bh, bw * std::min(pct, 100) / 100), bh, bh / 2, barColor, barAlpha);
     }
     if (chartY >= 0) {
@@ -1738,9 +1780,9 @@ void ShowCard(HWND strip, int item) {
         };
         auto Y = [&](double p) { return chartY + (100.0 - std::max(0.0, std::min(p, 100.0))) / 100.0 * (ch - 1); };
         for (int yy : { chartY, chartY + ch / 2, chartY + ch - 1 })  // faint 100% / 50% / 0% guides
-            for (int xx = cx; xx < cx + cw; xx++) cv.Blend(xx, yy, track, g_light ? 18 : 24);
+            for (int xx = cx; xx < cx + cw; xx++) cv.Blend(xx, yy, track, light ? 18 : 24);
         const int nowX = (int)std::lround(X(0));
-        for (int yy = chartY; yy < chartY + ch; yy += 3) cv.Blend(nowX, yy, track, g_light ? 50 : 70);  // "now"
+        for (int yy = chartY; yy < chartY + ch; yy += 3) cv.Blend(nowX, yy, track, light ? 50 : 70);  // "now"
         auto dot = [&](double fx, double fy, int alpha) {  // anti-aliased point, for 2 px lines
             int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy);
             double ax = fx - x0, ay = fy - y0;
@@ -1753,7 +1795,7 @@ void ShowCard(HWND strip, int item) {
             if (area)
                 for (int xx = (int)std::ceil(x1); xx <= (int)std::floor(x2); xx++) {
                     double k = x2 > x1 ? (xx - x1) / (x2 - x1) : 0;
-                    for (int yy = (int)std::ceil(y1 + (y2 - y1) * k); yy < chartY + ch; yy++) cv.Blend(xx, yy, barColor, g_light ? 30 : 40);
+                    for (int yy = (int)std::ceil(y1 + (y2 - y1) * k); yy < chartY + ch; yy++) cv.Blend(xx, yy, barColor, light ? 30 : 40);
                 }
             double len = std::max(1.0, std::hypot(x2 - x1, y2 - y1));
             for (double s = 0; s <= len; s += 0.25) {
@@ -2171,6 +2213,11 @@ void SetLightTheme(bool light) {
     g_light = light;
     ApplyTipTheme();
     PaintAll();
+    if (g_cardItem != -1 && g_cardStrip && IsWindow(g_cardStrip)) ShowCard(g_cardStrip, g_cardItem);
+}
+
+void RefreshAccent() {
+    ApplyTipTheme();
     if (g_cardItem != -1 && g_cardStrip && IsWindow(g_cardStrip)) ShowCard(g_cardStrip, g_cardItem);
 }
 

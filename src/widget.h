@@ -54,6 +54,9 @@ void SetItems(const std::vector<WidgetItem>& items, const std::wstring& tooltip)
 // With the card off, the summary is shown as a plain tooltip instead.
 void SetCardOptions(bool card, bool chart);
 void SetLightTheme(bool light);
+// Re-reads "Show accent colour on Start and taskbar" and the accent colour: the hover card and the plain tooltip
+// take the taskbar's accent colour while it is shown there. Call on WM_SETTINGCHANGE "ImmersiveColorSet".
+void RefreshAccent();
 // Draws a rounded plate in the taskbar's colours behind the text (kept across Create/Destroy).
 void SetBackground(bool on);
 // Icon above the percentage instead of beside it, when the taskbar is tall enough (kept across Create/Destroy).
