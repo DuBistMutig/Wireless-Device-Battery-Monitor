@@ -126,6 +126,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/beiying_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/vaxee_driver_test.cpp src/drivers/vaxee.cpp -o build/vaxee_driver_test.exe
 	./build/vaxee_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/nzxt_driver_test.cpp src/drivers/nzxt.cpp -o build/nzxt_driver_test.exe
+	./build/nzxt_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/finalmouse_driver_test.cpp src/drivers/finalmouse.cpp -o build/finalmouse_driver_test.exe
 	./build/finalmouse_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/keychron_driver_test.cpp src/drivers/keychron.cpp -o build/keychron_driver_test.exe
