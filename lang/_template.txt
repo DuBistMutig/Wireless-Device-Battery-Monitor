@@ -281,6 +281,7 @@ Battery almost empty =
 Battery critically low =
 {name} is at {percent}%. Charge it now. =
 Connect the headset over Bluetooth once to calibrate the estimate =
+Battery level appears while Steam or a game uses the controller =
 Fully charged =
 {name} is fully charged. =
 View in dashboard... =
