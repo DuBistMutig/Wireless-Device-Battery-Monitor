@@ -179,6 +179,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollArmorX(ctx);  // claims 045E:0B12 so the Xbox fallback skips the dongle's fake "Full" (PR #145)
     PollXInput(ctx);
     PollUnsupported(ctx);  // menu only: "No battery info"
+    TagBluetoothControllers(ctx);  // for "Disconnect idle Bluetooth controllers"
     return ctx.out;
 }
 

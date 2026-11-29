@@ -24,6 +24,7 @@ Battery levels of your wireless mouse, headset, keyboard and controller, right o
 - **Tiny**: a ~350 KB app using about 2 MB of RAM. It's plain C++/Win32, with no runtime and no background service, and supports per-user installation without administrator rights.
 - **Vendor apps usually aren't required**: most drivers query devices directly. Some headsets use the bundled [HeadsetControl](https://github.com/Sapd/HeadsetControl) helper. Device-specific setup, firmware patches and conflicts with vendor apps are described in the table and [Limitations](#limitations).
 - **Many brands**: Logitech, Razer, SteelSeries, Corsair, HyperX, Glorious, Jabra, JBL, PlayStation and Xbox controllers, Samsung Galaxy Buds, any Bluetooth device Windows knows a battery level for, and every headset the bundled [HeadsetControl](https://github.com/Sapd/HeadsetControl) supports.
+- **Saves controller battery (optional)**: *Disconnect idle Bluetooth controllers* closes the Bluetooth link of a game controller nobody has touched for 10 to 60 minutes. It's off by default; see [Disconnect idle Bluetooth controllers](#disconnect-idle-bluetooth-controllers).
 
 ## Display
 
@@ -113,6 +114,16 @@ Shortcuts are saved in `Software\WirelessBattery` (`Hotkeys`). Earlier `MicMuteH
 **Show the microphone state next to the devices** (same submenu, off by default, `MicInWidget`; taskbar widget mode) adds the microphone to the strip with your devices: the microphone and *On*, or crossed out in red and *Muted*. Click it to mute or unmute; clicking a device still opens the menu.
 
 **Show the microphone state in the tray** (same submenu, off by default, `MicTrayIcon`) adds a microphone icon to the notification area, in both display modes: a microphone with a green bar while it is on, crossed out in red while it is muted, dimmed when there is no microphone. Click it to mute or unmute; right-click opens the menu. It follows every change to the Windows mute setting, whoever makes it (the hotkey, Windows sound settings, a headset that mutes through Windows), and switches along when the default microphone changes. Apps that only mute themselves, such as Discord's own mute button, don't change it. Windows 11 may put a new icon in the hidden-icons overflow at first; drag it to the taskbar to keep it in view.
+
+## Disconnect idle Bluetooth controllers
+
+**Disconnect idle Bluetooth controllers** in the menu (off by default, `IdleControllerDisconnectMinutes`) disconnects a Bluetooth game controller after **10, 15, 30 or 60 minutes without input**, so a pad left on the desk doesn't drain its battery. A notification says which one ("Disconnected DualSense after 15 min idle"). The controller stays paired: press its home / PS button to reconnect.
+
+- **Which controllers:** only game controllers BatteryHub lists that are connected over Bluetooth and expose a standard gamepad HID collection there: DualSense / DualSense Edge / DualShock 4, Xbox Wireless controllers, Switch Pro-compatible pads, 8BitDo and other controllers in Bluetooth HID mode. Mice, keyboards, headsets and controllers on a 2.4 GHz dongle, the Xbox Wireless adapter or USB are never touched. A controller that can't be matched to its Bluetooth link without doubt is left alone.
+- **What counts as input:** buttons, sticks (beyond a small dead zone, so stick drift doesn't count), triggers and the D-pad, read from the controller's own input reports with a read-only handle (games still get every report). Battery readings and anything BatteryHub asks for never count, and nothing is sent to the controller. While a game or Steam has switched a controller to a vendor report format (for example a DualSense in Steam's full-report mode), its reports change all the time, so it counts as busy and is never disconnected. A controller whose input can't be read is never disconnected either.
+- **How:** BatteryHub asks the PC's Bluetooth radio to drop the link (`IOCTL_BTH_DISCONNECT_DEVICE` with the controller's address). That needs no administrator rights and never unpairs the controller. Time while the PC sleeps doesn't count. If the radio refuses (possible for controllers on Bluetooth LE, such as Xbox controllers with newer firmware), the failure is logged and the controller simply stays connected.
+- **Exceptions:** *Never disconnect this controller when idle* in a controller's own submenu keeps that one connected.
+- With `--trace`, every controller watched, every disconnect and every failure is written to `%TEMP%\wirelessbattery-trace.log`.
 
 ## Supported devices
 

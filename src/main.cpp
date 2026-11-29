@@ -52,6 +52,8 @@
 #include "hotkey_model.h"
 #include "shortcuts_dialog.h"
 #include "now_playing.h"
+#include "controller_idle.h"
+#include "controller_idle_model.h"
 
 namespace {
 
@@ -60,6 +62,7 @@ constexpr UINT WM_RESULTS = WM_APP + 2;
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
 constexpr UINT WM_MIC_STATE = WM_APP + 5;     // default microphone muted/unmuted; wParam 1: the device changed
+constexpr UINT WM_IDLE_DISCONNECTED = WM_APP + 6;  // lParam: new IdleNotice (a controller was disconnected)
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
@@ -104,7 +107,7 @@ enum DeviceCmd : UINT {
     DEV_COLOR_AUTO = 24, DEV_COLOR_FIRST,                // DEV_COLOR_FIRST + 0..7: kIconColors
     DEV_COLOR_CUSTOM = DEV_COLOR_FIRST + 8,
     DEV_WARN_FIRST = 40,                                 // DEV_WARN_FIRST + 0..6: kWarnLevels
-    DEV_SEPARATE = 48, DEV_MONITOR = 49,
+    DEV_SEPARATE = 48, DEV_MONITOR = 49, DEV_NO_IDLE = 50,
     DEV_JOIN_FIRST = 64,                                 // DEV_JOIN_FIRST + 0..63: another device to join with
     DEV_STRIDE = 128
 };
@@ -181,6 +184,7 @@ int g_heightOffset = 0;      // "Height on the taskbar": DPI-independent pixels,
 const int HEIGHT_OFFSETS[] = { -15, -10, -5, 0, 5, 10, 15 };
 constexpr UINT ID_HEIGHT_FIRST = 860;   // ID_HEIGHT_FIRST + index in HEIGHT_OFFSETS
 constexpr UINT ID_AFTER_APPS = 870, ID_RING_CROWDED = 871;
+constexpr UINT ID_IDLE_OFF = 880, ID_IDLE_FIRST = 881;  // "Disconnect idle Bluetooth controllers": off, controller_idle::kIntervals
 bool g_keepMouseLastKnown = false;  // with "Hide last known", still show mice (menu option, PR #1422)
 bool g_brandColors = false;  // off by default; known brands get their color (Razer green, Logitech blue, ...)
 std::atomic<DWORD> g_pollIntervalMs{ 60 * 1000 };  // set from the menu, read by the worker thread
@@ -1937,6 +1941,62 @@ void PrefsChanged() {
     UpdateWidget();
 }
 
+// --trace: a free-form line in the trace log (any thread).
+void TraceText(const std::wstring& text) {
+    if (!g_trace) return;
+    wchar_t path[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, path)) return;
+    wcscat_s(path, L"wirelessbattery-trace.log");
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"a, ccs=UTF-8") != 0 || !f) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fwprintf(f, L"%02d:%02d:%02d.%03d  %ls\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, text.c_str());
+    fclose(f);
+}
+
+// "Disconnect idle Bluetooth controllers" (opt-in, off by default; see controller_idle.h).
+int g_idleMinutes = 0;                            // 0 = off, else one of controller_idle::kIntervals
+controller_idle::Disconnector* g_idle = nullptr;  // owned by g_sources
+struct IdleNotice { std::wstring key, name; int minutes; };
+
+int LoadIdleMinutes() {
+    DWORD v = 0, sz = sizeof(v);
+    RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"IdleControllerDisconnectMinutes", RRF_RT_REG_DWORD, nullptr, &v, &sz);
+    return controller_idle::ValidInterval(v);
+}
+
+bool NoIdleDisconnect(const std::wstring& key) {
+    const device_prefs::Prefs* p = device_prefs::Find(key);
+    return p && p->extra.count(L"noidle");
+}
+
+// Hands the listed Bluetooth game controllers to the watcher (nothing while the option is off).
+void UpdateIdleTargets() {
+    if (!g_idle) return;
+    std::vector<controller_idle::Target> targets;
+    if (g_idleMinutes)
+        for (const auto& [k, e] : g_entries)
+            if (e.st.connected && e.st.kind == DeviceKind::Gamepad && !e.st.btContainer.empty())
+                targets.push_back({ k, DisplayName(e), e.st.btContainer, NoIdleDisconnect(k) });
+    g_idle->Configure(g_idleMinutes, std::move(targets));
+}
+
+void SetIdleMinutes(int minutes) {
+    g_idleMinutes = controller_idle::ValidInterval((std::uint32_t)minutes);
+    DWORD v = (DWORD)g_idleMinutes;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"IdleControllerDisconnectMinutes", REG_DWORD, &v, sizeof(v));
+    UpdateIdleTargets();
+}
+
+void ToggleNoIdleDisconnect(const std::wstring& key) {
+    auto& extra = device_prefs::Get(key).extra;
+    if (extra.count(L"noidle")) extra.erase(L"noidle");
+    else extra[L"noidle"] = L"1";
+    PrefsChanged();
+    UpdateIdleTargets();
+}
+
 // The common dialogs are loaded when used, so the app does not need comdlg32 at start.
 template <class Fn>
 Fn CommonDialog(const char* name) {
@@ -2185,6 +2245,9 @@ void ShowMenu() {
             joinTargets.push_back(std::move(targets));
         }
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        if (e->st.kind == DeviceKind::Gamepad && !e->st.btContainer.empty())
+            AppendMenuW(sub, MF_STRING | (NoIdleDisconnect(k) ? MF_CHECKED : 0) | (g_idleMinutes ? 0 : MF_GRAYED), base + DEV_NO_IDLE,
+                        T(L"Never disconnect this controller when idle"));
         AppendMenuW(sub, MF_STRING | (prefs && prefs->batteryOnly ? MF_CHECKED : 0), base + DEV_BATTERY_ONLY,
                     T(L"Battery only (no history, statistics or forecast)"));
         AppendMenuW(sub, MF_STRING, base + DEV_RESET_MEASUREMENTS, T(L"Reset measurements..."));
@@ -2235,6 +2298,22 @@ void ShowMenu() {
         UINT emptyFlags = MF_STRING | (g_trackEmpty ? MF_CHECKED : 0) | (g_recordHistory ? 0 : MF_GRAYED);
         AppendMenuW(sub, emptyFlags, ID_TRACK_EMPTY, T(L"Estimated time to empty"));  // needs the recorded history
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Battery tracking"));
+    }
+    {
+        HMENU sub = CreatePopupMenu();
+        AppendMenuW(sub, MF_STRING, ID_IDLE_OFF, T(L"Off"));
+        AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        UINT checked = ID_IDLE_OFF;
+        for (UINT i = 0; i < ARRAYSIZE(controller_idle::kIntervals); i++) {
+            int mins = controller_idle::kIntervals[i];
+            AppendMenuW(sub, MF_STRING, ID_IDLE_FIRST + i,
+                        TF(L"After {minutes} minutes without input", { { L"minutes", std::to_wstring(mins) } }).c_str());
+            if (mins == g_idleMinutes) checked = ID_IDLE_FIRST + i;
+        }
+        CheckMenuRadioItem(sub, ID_IDLE_OFF, ID_IDLE_FIRST + ARRAYSIZE(controller_idle::kIntervals) - 1, checked, MF_BYCOMMAND);
+        AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, T(L"They stay paired: press the home button to reconnect"));
+        AppendMenuW(m, MF_POPUP | (g_idleMinutes ? MF_CHECKED : 0), (UINT_PTR)sub, T(L"Disconnect idle Bluetooth controllers"));
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     // Display settings (PR #3292): how and where the devices are shown, in one submenu.
@@ -2578,6 +2657,10 @@ void ShowMenu() {
                 SetWidgetMonitor(monitors[cmd - ID_MONITOR_FIRST].id);
             } else if (cmd >= ID_HEIGHT_FIRST && cmd < ID_HEIGHT_FIRST + ARRAYSIZE(HEIGHT_OFFSETS)) {
                 SetHeightOffset(HEIGHT_OFFSETS[cmd - ID_HEIGHT_FIRST]);
+            } else if (cmd == ID_IDLE_OFF) {
+                SetIdleMinutes(0);
+            } else if (cmd >= ID_IDLE_FIRST && cmd < ID_IDLE_FIRST + ARRAYSIZE(controller_idle::kIntervals)) {
+                SetIdleMinutes(controller_idle::kIntervals[cmd - ID_IDLE_FIRST]);
             } else if (cmd == ID_INSTALL_OTHER) {
                 // Every release, older ones included; each has its setup and checksum to download.
                 ShellExecuteW(nullptr, L"open", kReleasesPage, nullptr, nullptr, SW_SHOWNORMAL);
@@ -2588,6 +2671,7 @@ void ShowMenu() {
                 std::wstring key = keys[index];
                 switch ((cmd - ID_DEVICE_FIRST) % DEV_STRIDE) {
                     case DEV_BATTERY_ONLY: SetBatteryOnly(key, !device_prefs::BatteryOnly(key)); break;
+                    case DEV_NO_IDLE: ToggleNoIdleDisconnect(key); break;
                     case DEV_RESET_MEASUREMENTS: ResetMeasurements(key); break;
                     case DEV_DELETE: DeleteDevice(key); break;
                     case DEV_ICON_FILE: ChooseDeviceIcon(key); break;
@@ -2842,6 +2926,17 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             auto* v = reinterpret_cast<std::vector<DeviceStatus>*>(lp);
             OnResults(*v);
             delete v;
+            UpdateIdleTargets();
+            return 0;
+        }
+        case WM_IDLE_DISCONNECTED: {
+            auto* n = reinterpret_cast<IdleNotice*>(lp);
+            auto it = g_entries.find(n->key);
+            if (it != g_entries.end())
+                ShowNotification(it->second, T(L"Controller disconnected"),
+                                 TF(L"Disconnected {name} after {minutes} min idle",
+                                    { { L"name", n->name }, { L"minutes", std::to_wstring(n->minutes) } }));
+            delete n;
             return 0;
         }
         case WM_TRAY:
@@ -3293,6 +3388,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     LoadOrder();
     LoadAliases();
     LoadAlertThresholds();
+    g_idleMinutes = LoadIdleMinutes();
     device_prefs::Load();  // per-device icon, colour, warning level, joined connections, battery only
     battery_history::Initialize(g_demo);
     battery_intelligence::Initialize(g_demo);
@@ -3309,6 +3405,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (!g_demo) {
         g_sources.push_back(std::make_unique<HidEventListener>(HidEventDecoders()));
+        auto idle = std::make_unique<controller_idle::Disconnector>(
+            [](const std::wstring& key, const std::wstring& name, int minutes) {
+                auto* n = new IdleNotice{ key, name, minutes };
+                if (!PostMessageW(g_hwnd, WM_IDLE_DISCONNECTED, 0, (LPARAM)n)) delete n;
+            },
+            [](const std::wstring& line) { TraceText(line); });
+        g_idle = idle.get();
+        g_sources.push_back(std::move(idle));
         for (auto& src : g_sources) src->Start(g_refreshSink);
     }
 
@@ -3320,6 +3424,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     }
     // drain results posted after shutdown started
     while (PeekMessageW(&m, nullptr, WM_RESULTS, WM_RESULTS, PM_REMOVE)) delete reinterpret_cast<std::vector<DeviceStatus>*>(m.lParam);
+    while (PeekMessageW(&m, nullptr, WM_IDLE_DISCONNECTED, WM_IDLE_DISCONNECTED, PM_REMOVE)) delete reinterpret_cast<IdleNotice*>(m.lParam);
     if (notify) UnregisterDeviceNotification(notify);
     if (radioNotify) UnregisterDeviceNotification(radioNotify);
     ClearBluetoothRadioWatches();
