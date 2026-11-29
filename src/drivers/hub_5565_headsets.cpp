@@ -5,6 +5,10 @@
 //     matching M HUB) in HaloBattery (MIT) issue #193 / PR #215.
 //   * ATK N9 V2 Ultimate / PRO / Ultra (373B:1262 / 12D4 / 12D6). Protocol from BrimDeck (Brands/AtkHeadsets.cs,
 //     after Voltide's MIT provider, checked there on an Ultimate dongle).
+//   * VXE V1 (10D6:0016) and Havit H2039BG (10D6:B011), experimental. Both dongles show the same vendor
+//     collection (FF90:0001, 64/64, next to FF82:0001 64/64) as the ATK N9 V2 (VXE is ATK's brand), but
+//     other Actions 10D6 dongles with that collection (10D6:4801 / 4802) accept 55 65 and never reply, so
+//     these two are only listed once a valid 55 xx reply comes back; silence adds and claims nothing.
 //
 //   request  55 65 01 00 ...
 //   reply    55 65 LL SS      LL = level %, SS = 02 on battery, 03 charging, 04 full, 1A headset gone
@@ -21,6 +25,7 @@ struct Model {
     USHORT vid, pid;
     const wchar_t* key;
     const wchar_t* name;
+    bool needsReply = false;  // list only after a valid reply (unconfirmed dongles)
 };
 
 const Model kModels[] = {
@@ -29,6 +34,8 @@ const Model kModels[] = {
     { 0x373B, 0x1262, L"atkn9:1262", L"ATK N9 V2 Ultimate" },
     { 0x373B, 0x12D4, L"atkn9:12d4", L"ATK N9 V2 PRO" },
     { 0x373B, 0x12D6, L"atkn9:12d6", L"ATK N9 V2 Ultra" },
+    { 0x10D6, 0x0016, L"vxe:v1", L"VXE V1", true },
+    { 0x10D6, 0xB011, L"havit:h2039bg", L"Havit H2039BG", true },
 };
 
 }  // namespace
@@ -47,10 +54,11 @@ void PollHub5565Headsets(PollContext& ctx) {
         s.via = L"2.4 GHz receiver";
         s.graceSec = 600;
         s.connected = false;
+        bool answered = false;
         for (const HidColl* c : colls) {
             HidDev d;
             if (!d.Open(*c)) continue;
-            bool answered = AskHid(d, { 0x55, 0x65, 0x01 }, 1500, [&](const std::vector<BYTE>& r) {
+            answered = AskHid(d, { 0x55, 0x65, 0x01 }, 1500, [&](const std::vector<BYTE>& r) {
                 if (r.size() < 2 || r[0] != 0x55) return false;
                 if (r[1] == 0x0A) return true;  // headset off
                 if (r[1] != 0x65 || r.size() < 4) return false;
@@ -72,6 +80,7 @@ void PollHub5565Headsets(PollContext& ctx) {
             });
             if (answered) break;
         }
+        if (m.needsReply && !answered) continue;
         ctx.Add(s, m.vid, m.pid);
     }
 }
