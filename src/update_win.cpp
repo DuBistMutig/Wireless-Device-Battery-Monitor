@@ -556,9 +556,14 @@ void DownloadAndInstall(HWND owner) {
 void ShowAvailable(HWND owner) {
     if (Busy() || shuttingDown) return;
     Installation installed = FindInstallation(ExecutablePath());
+    // Scoop owns its app folder: installing over it would fight `scoop update`, so only point there.
+    bool scoop = ScoopInstall(ExecutablePath());
+    if (scoop) installed.valid = false;
     std::wstring content = TF(L"Installed version: {version}", { { L"version", appversion::wide } }) + L"\n" +
                            TF(L"Available version: {version}", { { L"version", Widen(known.tag) } });
-    if (!installed.valid)
+    if (scoop)
+        content += std::wstring(L"\n\n") + T(L"BatteryHub was installed with Scoop. To update, run: scoop update batteryhub");
+    else if (!installed.valid)
         content += std::wstring(L"\n\n") + T(L"This is a portable or unregistered copy. Download the portable ZIP from the release page.");
     TASKDIALOG_BUTTON buttons[3] = {
         { 100, T(L"Download and install") }, { 101, T(L"Release notes") }, { IDCANCEL, T(L"Later") }

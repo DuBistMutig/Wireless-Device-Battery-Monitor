@@ -266,6 +266,7 @@ The update was cancelled or could not start. Your current version was kept. =
 The update's signature is not valid, so it was not downloaded. Your current version was kept. = 
 This is a development build. Automatic release updates are disabled to preserve local changes. = 
 This is a portable or unregistered copy. Download the portable ZIP from the release page. = 
+BatteryHub was installed with Scoop. To update, run: scoop update batteryhub = 
 This release has no signed Windows installer yet. Please use Release notes to download it manually. = 
 This update is no longer available. Check for updates again. = 
 Update available: {version}... = 

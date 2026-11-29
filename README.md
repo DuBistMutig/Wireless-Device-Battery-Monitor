@@ -308,6 +308,18 @@ The installer adds a Start menu entry and an uninstaller (*Settings → Apps*), 
 when you sign in. Prefer no installer? Download `BatteryHub-<version>-portable.zip`, unzip it
 anywhere and run `BatteryHub.exe`.
 
+**With [Scoop](https://scoop.sh):** this repository is also a Scoop bucket. It installs the portable zip
+for the current user, with a Start menu shortcut, and needs no administrator rights:
+
+```powershell
+scoop bucket add batteryhub https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor
+scoop install batteryhub
+```
+
+Update it with `scoop update batteryhub`. A Scoop copy never updates itself: when a new version is
+out, the app's update dialog tells you to run that command instead. Settings live in the registry,
+so they survive updates and reinstalls.
+
 **Notes:**
 - **SmartScreen warning:** the exe is not code-signed, so Windows may say "Windows protected your PC". Click *More info → Run anyway*, or build it yourself.
 - **Tray-icon mode on Windows 11:** new tray icons go to the `^` overflow. Drag them onto the taskbar or enable them in *Settings → Personalization → Taskbar → Other system tray icons*.
@@ -329,7 +341,8 @@ and runs it only if its SHA-256 is the one in the signed list (and the one GitHu
 then updates the existing installation. Settings and startup preference are
 preserved, and the app reopens after installation. An installation for all users can ask for
 administrator permission. **Release notes** opens the official release page; **Later** keeps
-your current version. Portable copies offer the release page for downloading the ZIP manually.
+your current version. Portable copies offer the release page for downloading the ZIP manually,
+and copies installed with Scoop (running from a `scoop\apps` folder) say to run `scoop update batteryhub`.
 
 Checks contact GitHub's public API without an account or token. No device or battery information
 is sent. Offline failures and GitHub rate limits leave battery monitoring running; a previously
