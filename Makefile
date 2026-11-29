@@ -86,6 +86,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/pulsar_feinmann_test.exe
 	$(CXX) $(CXXFLAGS) tests/razer_barracuda_chroma_test.cpp src/drivers/razer_headset.cpp -o build/razer_barracuda_chroma_test.exe
 	./build/razer_barracuda_chroma_test.exe
+	$(CXX) $(CXXFLAGS) tests/razer_barracuda_x_test.cpp src/drivers/razer_headset.cpp -o build/razer_barracuda_x_test.exe
+	./build/razer_barracuda_x_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/rapoo_protocol_test.cpp -o build/rapoo_protocol_test.exe
 	./build/rapoo_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/sony_inzone_protocol_test.cpp -o build/sony_inzone_protocol_test.exe
