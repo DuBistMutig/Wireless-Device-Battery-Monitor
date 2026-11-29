@@ -459,3 +459,11 @@ Height on the taskbar =
 Centred = 
 Switch to the ring style when there is no room = 
 Install another version... = 
+
+# Disconnect idle Bluetooth controllers (opt-in)
+Disconnect idle Bluetooth controllers =
+After {minutes} minutes without input =
+They stay paired: press the home button to reconnect =
+Never disconnect this controller when idle =
+Controller disconnected =
+Disconnected {name} after {minutes} min idle =
