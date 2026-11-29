@@ -16,6 +16,9 @@
 //    FF00:0002 collection. Rapoo Hub's VT_nrf54L decoder reads report 07 at any length and only
 //    takes the optional fields when present, so state/percent at bytes 7/8 still fit; the mouse
 //    PID at 13..14 does not, so identity falls back to the receiver PID (same rapoo:4617 key).
+//  * Rapoo Gaming Device 24AE:1214 (Discord report) lists the same layout as that 1417 revision:
+//    FF00:000E and FF00:0002, no firmware collection (plus FF0B:0104), so its 13-byte FF00:0002 is
+//    read the same way. The frames must still pass every check of the Nordic decoder; untested.
 #include "drivers.h"
 #include "rapoo_protocol.h"
 
@@ -117,7 +120,7 @@ void PollRapoo(PollContext& ctx) {
         for (const HidColl* c : ctx.Find(vid, pid, [pid](const HidColl& c) {
                  // The other vendor collections are for configuration/firmware, not battery.
                  return c.page() == 0xFF00 && c.usage() == 0x0002 &&
-                        (c.inLen() == 16 || c.inLen() == 19 || (c.inLen() == 13 && pid == 0x1417) ||
+                        (c.inLen() == 16 || c.inLen() == 19 || (c.inLen() == 13 && (pid == 0x1417 || pid == 0x1214)) ||
                          (c.inLen() == 7 && IsLegacyVT3Pro(pid)));
              })) {
             present.insert(c->path);
