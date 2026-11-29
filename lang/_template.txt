@@ -144,8 +144,9 @@ You already sent this device in the last 24 hours, so it's on the list. Thank yo
 The request was not accepted: {reason} = 
 please check the fields. = 
 Too many requests from your network. Please try again in an hour. = 
-Couldn't reach krisgfx.com. Check your connection, or use "Copy full report" and post it on GitHub. = 
-The site answered with an error ({code}). Please try again later. = 
+Couldn't reach krisgfx.com. Check your connection, or use "Copy full report" and post it on our Discord ({discord}). =
+error {code} =
+Your request was not saved ({reason}). Please try again later, or use "Copy full report" and post it on our Discord ({discord}). =
 Device = 
 (type the device name) = 
 Type = 

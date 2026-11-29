@@ -27,6 +27,7 @@ namespace {
 const wchar_t kApiHost[] = L"krisgfx.com";
 const wchar_t kApiPath[] = L"/tools/api/requests";
 const wchar_t kRequestedPage[] = L"krisgfx.com/tools/#requested";
+const wchar_t kDiscord[] = L"discord.gg/ZgDDUPP8ye";
 
 const DEVPROPKEY kBusReportedDesc = { { 0x540B947E, 0x8B40, 0x45BC, { 0xA8, 0xA2, 0x6A, 0x0B, 0x89, 0x4C, 0xBD, 0xA2 } }, 4 };
 const DEVPROPKEY kBtBattery = { { 0x104EA319, 0x6EE2, 0x4701, { 0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5 } }, 2 };
@@ -363,7 +364,7 @@ std::wstring JsonError(const std::string& reply) {
 struct SendResult {
     int status = 0;
     bool repeat = false;
-    std::wstring error;  // the site's own sentence for a 400
+    std::wstring error;  // the site's own sentence, if it sent one
 };
 
 SendResult SendRequest(Request req) {
@@ -384,8 +385,14 @@ std::wstring ResultMessage(const SendResult& r) {
     if (r.status == 400)
         return TF(L"The request was not accepted: {reason}", { { L"reason", r.error.empty() ? std::wstring(T(L"please check the fields.")) : r.error } });
     if (r.status == 429) return T(L"Too many requests from your network. Please try again in an hour.");
-    if (r.status == 0) return T(L"Couldn't reach krisgfx.com. Check your connection, or use \"Copy full report\" and post it on GitHub.");
-    return TF(L"The site answered with an error ({code}). Please try again later.", { { L"code", std::to_wstring(r.status) } });
+    if (r.status == 0)
+        return TF(L"Couldn't reach krisgfx.com. Check your connection, or use \"Copy full report\" and post it on our Discord ({discord}).",
+                  { { L"discord", kDiscord } });
+    // Anything else (409 "list is full", 500, 503...) means the request was not saved: say so plainly, show the
+    // site's own reason when it gave one, and point to a way that still reaches us.
+    std::wstring reason = r.error.empty() ? TF(L"error {code}", { { L"code", std::to_wstring(r.status) } }) : r.error;
+    return TF(L"Your request was not saved ({reason}). Please try again later, or use \"Copy full report\" and post it on our Discord ({discord}).",
+              { { L"reason", reason }, { L"discord", kDiscord } });
 }
 
 // ---- window ---------------------------------------------------------------------------------------
