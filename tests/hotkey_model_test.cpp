@@ -66,7 +66,10 @@ int main() {
     assert(ComboText(r.combo) == L"Ctrl+Alt+Shift+O" && ComboText(DefaultCombo(Action::SwitchInput)) == L"Ctrl+Alt+Shift+I");
     assert(!FromLine(L"1\t4\t7\t79\t{a}\tHeadset", r));  // a switch needs two devices
     assert(FromLine(L"1\t5\t7\t73\t{a}\tMic\t{b}\tCam", r) && r.action == Action::SwitchInput && r.cycle.size() == 2);
-    assert(!FromLine(L"1\t6\t7\t73\t{a}\tMic\t{b}\tCam", r));  // unknown action
+    assert(!FromLine(L"1\t7\t7\t73\t{a}\tMic\t{b}\tCam", r));  // unknown action
+    // Open app volumes: no device
+    assert(FromLine(L"1\t6\t7\t86\t\t", r) && r.action == Action::AppVolumes && r.deviceId.empty());
+    assert(ComboText(DefaultCombo(Action::AppVolumes)) == L"Ctrl+Alt+Shift+V" && Lookup(DefaultCombo(Action::AppVolumes)).empty());
     assert(Lookup(DefaultCombo(Action::SwitchOutput)).empty() && Lookup(DefaultCombo(Action::SwitchInput)).empty());
 
     // Switch output device: which device comes next

@@ -45,6 +45,7 @@ const wchar_t* ActionText(Action a) {
         case Action::MuteDevice: return T(L"Mute a device");
         case Action::SwitchOutput: return T(L"Switch output device");
         case Action::SwitchInput: return T(L"Switch input device");
+        case Action::AppVolumes: return T(L"Open app volumes");
         default: return T(L"Make a device the default");
     }
 }
@@ -64,6 +65,7 @@ std::wstring BindingDevice(const State& s, const Binding& b) {
         }
         return names;
     }
+    if (b.action == Action::AppVolumes) return L"";
     if (!hotkeys::NeedsDevice(b.action)) return T(L"Windows default");
     for (auto& d : s.devices)
         if (d.id == b.deviceId) return DeviceLabel(d);
@@ -238,7 +240,7 @@ void FillDevices(State& s, const std::wstring& keepId, const std::wstring& keepN
     s.deviceChoiceNames.clear();
     EnableWindow(s.device, needs);
     if (!needs) {
-        SendMessageW(s.device, CB_ADDSTRING, 0, (LPARAM)T(L"Windows default"));
+        SendMessageW(s.device, CB_ADDSTRING, 0, (LPARAM)(a == Action::AppVolumes ? L"" : T(L"Windows default")));
         SendMessageW(s.device, CB_SETCURSEL, 0, 0);
         return;
     }
@@ -343,7 +345,8 @@ void Create(HWND h, State& s) {
 
     Make(h, L"STATIC", T(L"Action:"), SS_CENTERIMAGE, 16, 196, 80, 24, 0, s.font);
     s.action = Make(h, WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 100, 196, 380, 200, IDC_ACTION, s.font);
-    for (Action a : { Action::MicMute, Action::Deafen, Action::MuteDevice, Action::DefaultDevice, Action::SwitchOutput, Action::SwitchInput })
+    for (Action a : { Action::MicMute, Action::Deafen, Action::MuteDevice, Action::DefaultDevice, Action::SwitchOutput, Action::SwitchInput,
+                      Action::AppVolumes })
         SendMessageW(s.action, CB_ADDSTRING, 0, (LPARAM)ActionText(a));
     SendMessageW(s.action, CB_SETCURSEL, 0, 0);
     Make(h, L"STATIC", T(L"Device:"), SS_CENTERIMAGE, 16, 228, 80, 24, 0, s.font);

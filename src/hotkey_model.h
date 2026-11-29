@@ -135,8 +135,8 @@ inline bool ParseCombo(const std::wstring& text, Combo& out, bool partial = fals
 
 // ---- saved bindings -----------------------------------------------------------------------------
 
-enum class Action { MicMute = 0, Deafen = 1, MuteDevice = 2, DefaultDevice = 3, SwitchOutput = 4, SwitchInput = 5 };
-constexpr long kLastAction = 5;
+enum class Action { MicMute = 0, Deafen = 1, MuteDevice = 2, DefaultDevice = 3, SwitchOutput = 4, SwitchInput = 5, AppVolumes = 6 };
+constexpr long kLastAction = 6;
 
 struct DeviceRef {
     std::wstring id;    // Core Audio endpoint id
@@ -156,7 +156,7 @@ inline bool NeedsDevice(Action a) { return a == Action::MuteDevice || a == Actio
 inline bool NeedsDeviceList(Action a) { return a == Action::SwitchOutput || a == Action::SwitchInput; }
 
 inline Combo DefaultCombo(Action a) {
-    unsigned key = a == Action::Deafen ? 'D' : a == Action::SwitchOutput ? 'O' : a == Action::SwitchInput ? 'I' : 'M';
+    unsigned key = a == Action::Deafen ? 'D' : a == Action::SwitchOutput ? 'O' : a == Action::SwitchInput ? 'I' : a == Action::AppVolumes ? 'V' : 'M';
     return { kCtrl | kAlt | kShift, key };
 }
 
