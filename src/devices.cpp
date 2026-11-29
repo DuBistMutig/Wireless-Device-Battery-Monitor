@@ -127,6 +127,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollBarracudaPro(ctx);   // before the generic Razer driver as well
     PollHyperX(ctx);
     PollLogitechG435(ctx);  // before the HID++ driver, which shares the vendor id
+    PollLogitechG435Acb(ctx);  // likewise
     PollLogitechG435Jieli(ctx);
     PollLogitechG735(ctx);  // likewise
     PollLogitechCenturion(ctx);  // likewise

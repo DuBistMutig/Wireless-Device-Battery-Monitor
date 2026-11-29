@@ -112,7 +112,6 @@ All ported drivers are **untested on hardware here**.
 - Rongyuan 3151:5031.
 
 **Not ported (follow-ups):**
-- **Logitech G435 on the older 0ACB dongle.** Its bootloader-bridge read stops the dongle's audio for about 0.6 s, so it needs a WASAPI silence gate first. Too risky to ship untested.
 - **Baseus Eli 10i Fit.** Vendor GATT service; needs WinRT GATT plumbing.
 - **Moto Buds GATT fallback.**
 - **"Portable speaker shown with ?"** is a fallback UI change, not a driver.
