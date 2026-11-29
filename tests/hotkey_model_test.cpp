@@ -56,6 +56,38 @@ int main() {
     assert(defaults.size() == 2 && defaults[0].enabled && !defaults[1].enabled);
     assert(ComboText(defaults[0].combo) == L"Ctrl+Alt+Shift+M" && ComboText(defaults[1].combo) == L"Ctrl+Alt+Shift+D");
 
+    // Switch output device: saved device list
+    Binding sw;
+    sw.action = Action::SwitchOutput;
+    sw.combo = DefaultCombo(Action::SwitchOutput);
+    sw.cycle = { { L"{a}", L"Headset" }, { L"{b}", L"Speakers\t(Realtek)" }, { L"{c}", L"Monitor" } };
+    assert(FromLine(ToLine(sw), r));
+    assert(r.action == Action::SwitchOutput && r.cycle.size() == 3 && r.cycle[1].id == L"{b}" && r.cycle[1].name == L"Speakers (Realtek)");
+    assert(ComboText(r.combo) == L"Ctrl+Alt+Shift+O" && ComboText(DefaultCombo(Action::SwitchInput)) == L"Ctrl+Alt+Shift+I");
+    assert(!FromLine(L"1\t4\t7\t79\t{a}\tHeadset", r));  // a switch needs two devices
+    assert(FromLine(L"1\t5\t7\t73\t{a}\tMic\t{b}\tCam", r) && r.action == Action::SwitchInput && r.cycle.size() == 2);
+    assert(!FromLine(L"1\t6\t7\t73\t{a}\tMic\t{b}\tCam", r));  // unknown action
+    assert(Lookup(DefaultCombo(Action::SwitchOutput)).empty() && Lookup(DefaultCombo(Action::SwitchInput)).empty());
+
+    // Switch output device: which device comes next
+    const std::vector<std::wstring> two = { L"A", L"B" }, three = { L"A", L"B", L"C" };
+    assert(NextDevice(two, L"A", two) == 1);  // two devices toggle
+    assert(NextDevice(two, L"B", two) == 0);
+    assert(NextDevice(three, L"A", three) == 1);  // three cycle in order
+    assert(NextDevice(three, L"B", three) == 2);
+    assert(NextDevice(three, L"C", three) == 0);
+    assert(NextDevice(three, L"X", three) == 0);  // current default not in the list: the first one
+    assert(NextDevice(three, L"", three) == 0);
+    assert(NextDevice(three, L"X", { L"B", L"C" }) == 1);  // ... the first one that is there
+    assert(NextDevice(three, L"A", { L"A", L"C" }) == 2);  // a missing device is skipped
+    assert(NextDevice(three, L"C", { L"B", L"C" }) == 1);  // skipped when wrapping around too
+    assert(NextDevice(three, L"B", { L"A", L"B" }) == 0);
+    assert(NextDevice(three, L"A", { L"A" }) == -1);       // fewer than two there
+    assert(NextDevice(three, L"A", {}) == -1);
+    assert(NextDevice({ L"A" }, L"B", { L"A", L"B" }) == -1);  // fewer than two listed
+    assert(NextDevice({ L"A", L"A" }, L"A", { L"A" }) == -1);  // the same device twice is one device
+    assert(NextDevice(three, L"B", { L"A", L"B", L"C", L"Z" }) == 2);  // other devices don't matter
+
     // Catalog: every row parses, lookups and search work
     size_t rows = 0;
     const CatalogRow* raw = CatalogRows(rows);

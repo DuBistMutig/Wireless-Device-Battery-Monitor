@@ -135,20 +135,56 @@ inline bool ParseCombo(const std::wstring& text, Combo& out, bool partial = fals
 
 // ---- saved bindings -----------------------------------------------------------------------------
 
-enum class Action { MicMute = 0, Deafen = 1, MuteDevice = 2, DefaultDevice = 3 };
+enum class Action { MicMute = 0, Deafen = 1, MuteDevice = 2, DefaultDevice = 3, SwitchOutput = 4, SwitchInput = 5 };
+constexpr long kLastAction = 5;
+
+struct DeviceRef {
+    std::wstring id;    // Core Audio endpoint id
+    std::wstring name;  // friendly name, shown while the device is unplugged
+};
 
 struct Binding {
     bool enabled = true;
     Action action = Action::MicMute;
     Combo combo;
-    std::wstring deviceId;    // MuteDevice / DefaultDevice: the Core Audio endpoint id
-    std::wstring deviceName;  // shown while the device is unplugged
+    std::wstring deviceId;         // MuteDevice / DefaultDevice: the Core Audio endpoint id
+    std::wstring deviceName;       // shown while the device is unplugged
+    std::vector<DeviceRef> cycle;  // SwitchOutput / SwitchInput: the devices to go through, in order
 };
 
 inline bool NeedsDevice(Action a) { return a == Action::MuteDevice || a == Action::DefaultDevice; }
+inline bool NeedsDeviceList(Action a) { return a == Action::SwitchOutput || a == Action::SwitchInput; }
 
 inline Combo DefaultCombo(Action a) {
-    return { kCtrl | kAlt | kShift, a == Action::Deafen ? (unsigned)'D' : (unsigned)'M' };
+    unsigned key = a == Action::Deafen ? 'D' : a == Action::SwitchOutput ? 'O' : a == Action::SwitchInput ? 'I' : 'M';
+    return { kCtrl | kAlt | kShift, key };
+}
+
+// "Switch output/input device": the index in `list` of the device the next press makes the default.
+// The device after `current` in the list (wrapping around), skipping ones not in `available`; when
+// `current` is not in the list, the first available one. -1 when fewer than two listed devices are available.
+inline int NextDevice(const std::vector<std::wstring>& list, const std::wstring& current, const std::vector<std::wstring>& available) {
+    auto isAvailable = [&](const std::wstring& id) {
+        for (auto& a : available)
+            if (a == id) return true;
+        return false;
+    };
+    std::vector<size_t> usable;
+    for (size_t i = 0; i < list.size(); i++) {
+        bool dup = false;
+        for (size_t u : usable) dup |= list[u] == list[i];
+        if (!dup && isAvailable(list[i])) usable.push_back(i);
+    }
+    if (usable.size() < 2) return -1;
+    int pos = -1;
+    for (size_t i = 0; i < list.size() && pos < 0; i++)
+        if (!current.empty() && list[i] == current) pos = (int)i;
+    if (pos < 0) return (int)usable.front();
+    for (size_t step = 1; step <= list.size(); step++) {
+        size_t i = (pos + step) % list.size();
+        if (list[i] != current && isAvailable(list[i])) return (int)i;
+    }
+    return -1;
 }
 
 // The two shortcuts the app starts with; `micOn`/`deafenOn` carry over the earlier on/off settings.
@@ -163,12 +199,21 @@ inline std::vector<Binding> DefaultBindings(bool micOn, bool deafenOn) {
     return { mic, deafen };
 }
 
-// One REG_MULTI_SZ entry: "enabled<TAB>action<TAB>mods<TAB>vk<TAB>device id<TAB>device name".
+inline std::wstring NoTabs(std::wstring s) {
+    for (auto& ch : s) if (ch == L'\t' || ch == L'\n' || ch == L'\r') ch = L' ';
+    return s;
+}
+
+// One REG_MULTI_SZ entry: "enabled<TAB>action<TAB>mods<TAB>vk<TAB>device id<TAB>device name"; the switch
+// actions list every device as an "id<TAB>name" pair instead.
 inline std::wstring ToLine(const Binding& b) {
-    std::wstring name = b.deviceName;
-    for (auto& ch : name) if (ch == L'\t' || ch == L'\n' || ch == L'\r') ch = L' ';
-    return std::wstring(b.enabled ? L"1" : L"0") + L"\t" + std::to_wstring((int)b.action) + L"\t" + std::to_wstring(b.combo.mods) +
-           L"\t" + std::to_wstring(b.combo.vk) + L"\t" + b.deviceId + L"\t" + name;
+    std::wstring line = std::wstring(b.enabled ? L"1" : L"0") + L"\t" + std::to_wstring((int)b.action) + L"\t" +
+                        std::to_wstring(b.combo.mods) + L"\t" + std::to_wstring(b.combo.vk);
+    if (NeedsDeviceList(b.action)) {
+        for (auto& d : b.cycle) line += L"\t" + NoTabs(d.id) + L"\t" + NoTabs(d.name);
+        return line;
+    }
+    return line + L"\t" + b.deviceId + L"\t" + NoTabs(b.deviceName);
 }
 
 inline bool FromLine(const std::wstring& line, Binding& out) {
@@ -189,11 +234,18 @@ inline bool FromLine(const std::wstring& line, Binding& out) {
     };
     long en, act, mods, vk;
     if (!num(f[0], en) || !num(f[1], act) || !num(f[2], mods) || !num(f[3], vk)) return false;
-    if (act < 0 || act > 3 || mods < 0 || mods > 0xF || vk <= 0 || vk > 0xFE) return false;
+    if (act < 0 || act > kLastAction || mods < 0 || mods > 0xF || vk <= 0 || vk > 0xFE) return false;
     Binding b;
     b.enabled = en != 0;
     b.action = (Action)act;
     b.combo = { (unsigned)mods, (unsigned)vk };
+    if (NeedsDeviceList(b.action)) {
+        for (size_t i = 4; i + 1 < f.size(); i += 2)
+            if (!f[i].empty()) b.cycle.push_back({ f[i], f[i + 1] });
+        if (b.cycle.size() < 2) return false;
+        out = b;
+        return true;
+    }
     if (f.size() > 4) b.deviceId = f[4];
     if (f.size() > 5) b.deviceName = f[5];
     if (NeedsDevice(b.action) && b.deviceId.empty()) return false;
