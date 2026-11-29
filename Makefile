@@ -122,6 +122,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/mchose_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/mchose_keyboard_driver_test.cpp src/drivers/mchose_keyboard.cpp -o build/mchose_keyboard_driver_test.exe
 	./build/mchose_keyboard_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/ajazz_aj139_driver_test.cpp src/drivers/misc_mice.cpp src/drivers/xenta_protocol.cpp -o build/ajazz_aj139_driver_test.exe
+	./build/ajazz_aj139_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/vgn_driver_test.cpp src/drivers/vgn.cpp -o build/vgn_driver_test.exe
 	./build/vgn_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/beiying_driver_test.cpp src/drivers/eweadn.cpp -o build/beiying_driver_test.exe

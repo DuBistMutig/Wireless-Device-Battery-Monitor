@@ -30,6 +30,8 @@
 //    skipped. The two sources disagree on request byte 3: werquess sends the low byte of sum(bytes 4..63)
 //    (2E) and nico2525nn sends 0B with 01 01 in bytes 5..6, so both variants are tried.
 //    From github.com/werquess/ajazz-aj139-macos (PROTOCOL.md) and github.com/nico2525nn/AjazzAJ139V2.
+//    The AJ139 V3 MC dongle A8A5:2266 (Discord request, hardware untested) lists the same FF01:0010
+//    collection with 65-byte input and output reports, so it gets the same read-only query.
 //  * Incott G23 V2 / G24 on the PixArt vendor id 093A (522C = 2.4 GHz dongle, 622C = USB cable), vendor
 //    collection FF05:0001. Read-only status query: SET_FEATURE report 09 [09][89][00 x7], then
 //    GET_FEATURE report 09 until [09][89][battery][dpi/rate]...; battery bit 7 = charging, low 7 bits =
@@ -330,8 +332,8 @@ void PollAjazzAjSeries(PollContext& ctx) {
 }
 
 void PollAjazzAj139(PollContext& ctx) {
-    for (USHORT vendor : { (USHORT)0xA8A5, (USHORT)0xA8A4 }) {
-        const USHORT pid = 0x2255;
+    const std::pair<USHORT, USHORT> ids[] = { { 0xA8A5, 0x2255 }, { 0xA8A4, 0x2255 }, { 0xA8A5, 0x2266 } };
+    for (auto [vendor, pid] : ids) {
         if (ctx.IsClaimed(vendor, pid)) continue;
         for (const HidColl* c : ctx.Find(vendor, pid, [](const HidColl& c) {
                  return c.page() == 0xFF01 && c.usage() == 0x0010 && c.outLen() >= 65 && c.inLen() >= 65;
