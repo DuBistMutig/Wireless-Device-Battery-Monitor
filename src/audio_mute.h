@@ -34,6 +34,9 @@ int ToggleDevice(const std::wstring& id);
 // Makes the device the Windows default for its direction (all roles: apps, communications, system sounds).
 bool SetDefault(const std::wstring& id);
 
+// The endpoint id of the current default device for the flow (the eConsole role); "" when there is none.
+std::wstring DefaultId(Flow flow);
+
 // Posts `msg` to `hwnd` whenever the default microphone's mute state changes, whoever changed it
 // (wParam 0), or the default microphone itself changes or is plugged in or out (wParam 1: call Rebind()
 // on the UI thread, then read GetMute). Call Watch, Rebind and Unwatch on the UI thread.

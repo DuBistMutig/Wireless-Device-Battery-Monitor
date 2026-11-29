@@ -241,6 +241,23 @@ bool SetDefault(const std::wstring& id) {
     return ok;
 }
 
+std::wstring DefaultId(Flow flow) {
+    std::wstring result;
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (IMMDeviceEnumerator* en = NewEnumerator()) {
+        IMMDevice* dev = nullptr;
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(flow == Flow::Capture ? eCapture : eRender, eConsole, &dev)) && dev &&
+            SUCCEEDED(dev->GetId(&id)) && id)
+            result = id;
+        CoTaskMemFree(id);
+        if (dev) dev->Release();
+        en->Release();
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    return result;
+}
+
 bool Watch(HWND hwnd, UINT msg) {
     Watcher& w = g_watcher;
     if (w.en) return true;

@@ -18,7 +18,7 @@ using hotkeys::Combo;
 constexpr wchar_t kWindowClass[] = L"WirelessBatteryShortcutsDialog";
 constexpr int kProbeHotkeyId = 0xBFFE;
 enum : int {
-    IDC_LIST = 100, IDC_ACTION, IDC_DEVICE, IDC_KEYS, IDC_STATUS, IDC_ADD, IDC_UPDATE, IDC_REMOVE, IDC_SEARCH, IDC_CATALOG, IDC_COUNT,
+    IDC_LIST = 100, IDC_ACTION, IDC_DEVICE, IDC_CYCLE, IDC_KEYS, IDC_STATUS, IDC_ADD, IDC_UPDATE, IDC_REMOVE, IDC_SEARCH, IDC_CATALOG, IDC_COUNT,
 };
 enum class Level { Neutral, Good, Warn, Bad };
 
@@ -27,7 +27,8 @@ struct State {
     std::vector<audio_mute::Device> devices;
     std::vector<std::wstring> deviceChoiceIds;  // device combo item -> endpoint id
     std::vector<std::wstring> deviceChoiceNames;
-    HWND bindings = nullptr, action = nullptr, device = nullptr, keys = nullptr, status = nullptr;
+    std::vector<hotkeys::DeviceRef> cycleChoices;  // switch actions: checklist row -> device
+    HWND bindings = nullptr, action = nullptr, device = nullptr, cycle = nullptr, cycleHint = nullptr, keys = nullptr, status = nullptr;
     HWND search = nullptr, catalog = nullptr, count = nullptr;
     HFONT font = nullptr, bold = nullptr;
     Level level = Level::Neutral;
@@ -42,6 +43,8 @@ const wchar_t* ActionText(Action a) {
         case Action::MicMute: return T(L"Mute the default microphone");
         case Action::Deafen: return T(L"Mute the default speakers or headset (deafen)");
         case Action::MuteDevice: return T(L"Mute a device");
+        case Action::SwitchOutput: return T(L"Switch output device");
+        case Action::SwitchInput: return T(L"Switch input device");
         default: return T(L"Make a device the default");
     }
 }
@@ -51,6 +54,16 @@ std::wstring DeviceLabel(const audio_mute::Device& d) {
 }
 
 std::wstring BindingDevice(const State& s, const Binding& b) {
+    if (hotkeys::NeedsDeviceList(b.action)) {
+        std::wstring names;
+        for (auto& ref : b.cycle) {
+            std::wstring name = ref.name;
+            for (auto& d : s.devices)
+                if (d.id == ref.id) name = d.name;
+            names += (names.empty() ? L"" : L", ") + name;
+        }
+        return names;
+    }
     if (!hotkeys::NeedsDevice(b.action)) return T(L"Windows default");
     for (auto& d : s.devices)
         if (d.id == b.deviceId) return DeviceLabel(d);
@@ -173,9 +186,52 @@ void FillBindings(HWND h, State& s, int select) {
     EnableWindow(GetDlgItem(h, IDC_REMOVE), any);
 }
 
+// Switch actions: a checklist of the playback (or recording) devices, the saved ones first in their order
+// and ticked, listed as "not connected" when they are not there, then the other devices of that kind.
+void FillCycle(State& s, Action a, const std::vector<hotkeys::DeviceRef>& keep) {
+    bool capture = a == Action::SwitchInput;
+    SendMessageW(s.cycle, LVM_DELETEALLITEMS, 0, 0);
+    s.cycleChoices.clear();
+    std::vector<bool> ticked;
+    for (auto& ref : keep) {
+        hotkeys::DeviceRef row = ref;
+        for (auto& d : s.devices)
+            if (d.id == ref.id && d.capture == capture) row.name = d.name;  // the current name, if it was renamed
+        s.cycleChoices.push_back(row);
+        ticked.push_back(true);
+    }
+    for (auto& d : s.devices) {
+        if (d.capture != capture) continue;
+        bool listed = false;
+        for (auto& c : s.cycleChoices) listed |= c.id == d.id;
+        if (listed) continue;
+        s.cycleChoices.push_back({ d.id, d.name });
+        ticked.push_back(false);
+    }
+    s.filling = true;
+    for (size_t i = 0; i < s.cycleChoices.size(); i++) {
+        bool connected = false;
+        for (auto& d : s.devices) connected |= d.id == s.cycleChoices[i].id;
+        std::wstring label = s.cycleChoices[i].name;
+        if (!connected) label += std::wstring(L" (") + T(L"not connected") + L")";
+        LVITEMW it{};
+        it.mask = LVIF_TEXT;
+        it.iItem = (int)i;
+        it.pszText = const_cast<wchar_t*>(label.c_str());
+        SendMessageW(s.cycle, LVM_INSERTITEMW, 0, (LPARAM)&it);
+        ListView_SetCheckState(s.cycle, (int)i, ticked[i]);
+    }
+    s.filling = false;
+}
+
 // Device choices for the chosen action; keeps `keepId` selected, listing it as "not connected" if needed.
-void FillDevices(State& s, const std::wstring& keepId, const std::wstring& keepName) {
+void FillDevices(State& s, const std::wstring& keepId, const std::wstring& keepName, const std::vector<hotkeys::DeviceRef>& keepCycle = {}) {
     Action a = (Action)SendMessageW(s.action, CB_GETCURSEL, 0, 0);
+    bool list = hotkeys::NeedsDeviceList(a);
+    ShowWindow(s.cycle, list ? SW_SHOW : SW_HIDE);
+    ShowWindow(s.device, list ? SW_HIDE : SW_SHOW);
+    ShowWindow(s.cycleHint, list ? SW_SHOW : SW_HIDE);
+    if (list) FillCycle(s, a, keepCycle);
     bool needs = hotkeys::NeedsDevice(a);
     SendMessageW(s.device, CB_RESETCONTENT, 0, 0);
     s.deviceChoiceIds.clear();
@@ -209,7 +265,7 @@ void LoadEditor(HWND h, State& s, int index) {
     if (index < 0 || index >= (int)s.list.size()) return;
     const Binding& b = s.list[index];
     SendMessageW(s.action, CB_SETCURSEL, (WPARAM)b.action, 0);
-    FillDevices(s, b.deviceId, b.deviceName);
+    FillDevices(s, b.deviceId, b.deviceName, b.cycle);
     WriteKeys(s, b.combo);
     SetStatus(h, s);
 }
@@ -228,6 +284,15 @@ bool ReadEditor(HWND h, State& s, int skip, Binding& out) {
         }
         b.deviceId = s.deviceChoiceIds[d];
         b.deviceName = s.deviceChoiceNames[d];
+    }
+    if (hotkeys::NeedsDeviceList(b.action)) {
+        for (size_t i = 0; i < s.cycleChoices.size(); i++)
+            if (ListView_GetCheckState(s.cycle, (int)i)) b.cycle.push_back(s.cycleChoices[i]);
+        if (b.cycle.size() < 2) {
+            MessageBoxW(h, T(L"Tick two or more devices to switch between."), T(L"Keyboard shortcuts"), MB_OK | MB_ICONINFORMATION);
+            SetFocus(s.cycle);
+            return false;
+        }
     }
     Level level = Level::Neutral;
     std::wstring why = Judge(h, s, b.combo, skip, level);
@@ -278,26 +343,35 @@ void Create(HWND h, State& s) {
 
     Make(h, L"STATIC", T(L"Action:"), SS_CENTERIMAGE, 16, 196, 80, 24, 0, s.font);
     s.action = Make(h, WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 100, 196, 380, 200, IDC_ACTION, s.font);
-    for (Action a : { Action::MicMute, Action::Deafen, Action::MuteDevice, Action::DefaultDevice })
+    for (Action a : { Action::MicMute, Action::Deafen, Action::MuteDevice, Action::DefaultDevice, Action::SwitchOutput, Action::SwitchInput })
         SendMessageW(s.action, CB_ADDSTRING, 0, (LPARAM)ActionText(a));
     SendMessageW(s.action, CB_SETCURSEL, 0, 0);
     Make(h, L"STATIC", T(L"Device:"), SS_CENTERIMAGE, 16, 228, 80, 24, 0, s.font);
     s.device = Make(h, WC_COMBOBOXW, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 100, 228, 380, 300, IDC_DEVICE, s.font);
-    Make(h, L"STATIC", T(L"Keys:"), SS_CENTERIMAGE, 16, 260, 80, 24, 0, s.font);
-    s.keys = Make(h, HOTKEY_CLASSW, L"", WS_TABSTOP | WS_BORDER, 100, 260, 220, 24, IDC_KEYS, s.font);
+    // Switch actions: tick the devices to go through instead of choosing one.
+    s.cycle = Make(h, WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL, 100, 228, 380, 84,
+                   IDC_CYCLE, s.font);
+    ListView_SetExtendedListViewStyle(s.cycle, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    AddColumn(s.cycle, 0, L"", 350);
+    ShowWindow(s.cycle, SW_HIDE);
+    s.cycleHint = Make(h, L"STATIC", T(L"Each press makes the next ticked device the default, in this order. Disconnected ones are skipped."), 0,
+         490, 228, 294, 84, 0, s.font);
+    ShowWindow(s.cycleHint, SW_HIDE);
+    Make(h, L"STATIC", T(L"Keys:"), SS_CENTERIMAGE, 16, 320, 80, 24, 0, s.font);
+    s.keys = Make(h, HOTKEY_CLASSW, L"", WS_TABSTOP | WS_BORDER, 100, 320, 220, 24, IDC_KEYS, s.font);
     // Keys without Ctrl or Alt would take over normal typing: such presses get Ctrl+Alt added.
     SendMessageW(s.keys, HKM_SETRULES, HKCOMB_NONE | HKCOMB_S, MAKELPARAM(HOTKEYF_CONTROL | HOTKEYF_ALT, 0));
-    s.status = Make(h, L"STATIC", L"", SS_LEFT, 330, 258, 454, 40, IDC_STATUS, s.font);
-    Make(h, L"BUTTON", T(L"Add as a new shortcut"), WS_TABSTOP, 100, 300, 190, 28, IDC_ADD, s.font);
-    Make(h, L"BUTTON", T(L"Save to the selected one"), WS_TABSTOP, 298, 300, 190, 28, IDC_UPDATE, s.font);
-    Make(h, L"BUTTON", T(L"Remove the selected one"), WS_TABSTOP, 496, 300, 190, 28, IDC_REMOVE, s.font);
+    s.status = Make(h, L"STATIC", L"", SS_LEFT, 330, 318, 454, 40, IDC_STATUS, s.font);
+    Make(h, L"BUTTON", T(L"Add as a new shortcut"), WS_TABSTOP, 100, 360, 190, 28, IDC_ADD, s.font);
+    Make(h, L"BUTTON", T(L"Save to the selected one"), WS_TABSTOP, 298, 360, 190, 28, IDC_UPDATE, s.font);
+    Make(h, L"BUTTON", T(L"Remove the selected one"), WS_TABSTOP, 496, 360, 190, 28, IDC_REMOVE, s.font);
 
-    Make(h, L"STATIC", L"", SS_ETCHEDHORZ, 16, 344, 768, 2, 0, s.font);
-    Make(h, L"STATIC", T(L"Is a shortcut already used? Search the shortcuts of Windows and common apps:"), 0, 16, 356, 768, 20, 0, s.bold);
-    s.search = Make(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 16, 380, 400, 24, IDC_SEARCH, s.font, WS_EX_CLIENTEDGE);
+    Make(h, L"STATIC", L"", SS_ETCHEDHORZ, 16, 404, 768, 2, 0, s.font);
+    Make(h, L"STATIC", T(L"Is a shortcut already used? Search the shortcuts of Windows and common apps:"), 0, 16, 416, 768, 20, 0, s.bold);
+    s.search = Make(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 16, 440, 400, 24, IDC_SEARCH, s.font, WS_EX_CLIENTEDGE);
     SendMessageW(s.search, EM_SETCUEBANNER, TRUE, (LPARAM)T(L"Keys or words, e.g. Ctrl+Alt+M, Win+Shift, screenshot"));
-    s.count = Make(h, L"STATIC", L"", SS_CENTERIMAGE, 428, 380, 356, 24, IDC_COUNT, s.font);
-    s.catalog = Make(h, WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER, 16, 412, 768, 210,
+    s.count = Make(h, L"STATIC", L"", SS_CENTERIMAGE, 428, 440, 356, 24, IDC_COUNT, s.font);
+    s.catalog = Make(h, WC_LISTVIEWW, L"", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER, 16, 472, 768, 210,
                      IDC_CATALOG, s.font);
     ListView_SetExtendedListViewStyle(s.catalog, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     AddColumn(s.catalog, 0, T(L"Shortcut"), 170);
@@ -305,9 +379,9 @@ void Create(HWND h, State& s) {
     AddColumn(s.catalog, 2, T(L"Where"), 200);
     Make(h, L"STATIC",
          T(L"From Microsoft's list of Windows shortcuts and the default shortcuts of common apps. A shortcut that isn't listed can still belong to an app; the line next to Keys checks the apps running now."),
-         0, 16, 628, 768, 34, 0, s.font);
-    Make(h, L"BUTTON", T(L"Save"), WS_TABSTOP | BS_DEFPUSHBUTTON, 598, 668, 90, 28, IDOK, s.font);
-    Make(h, L"BUTTON", T(L"Cancel"), WS_TABSTOP, 694, 668, 90, 28, IDCANCEL, s.font);
+         0, 16, 688, 768, 34, 0, s.font);
+    Make(h, L"BUTTON", T(L"Save"), WS_TABSTOP | BS_DEFPUSHBUTTON, 598, 728, 90, 28, IDOK, s.font);
+    Make(h, L"BUTTON", T(L"Cancel"), WS_TABSTOP, 694, 728, 90, 28, IDCANCEL, s.font);
 
     FillBindings(h, s, s.list.empty() ? -1 : 0);
     if (!s.list.empty()) LoadEditor(h, s, 0);
@@ -366,7 +440,15 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (id == IDC_SEARCH && code == EN_CHANGE) { FillCatalog(*s); return 0; }
-            if (id == IDC_ACTION && code == CBN_SELCHANGE) { FillDevices(*s, L"", L""); return 0; }
+            if (id == IDC_ACTION && code == CBN_SELCHANGE) {
+                FillDevices(*s, L"", L"");
+                // Suggest the action's own keys when the box is empty or holds keys another shortcut uses.
+                Combo c = ReadKeys(*s);
+                bool used = !c.vk;
+                for (size_t i = 0; i < s->list.size(); i++) used |= (int)i != Selected(*s) && s->list[i].combo == c;
+                if (used) { WriteKeys(*s, hotkeys::DefaultCombo((Action)SendMessageW(s->action, CB_GETCURSEL, 0, 0))); SetStatus(h, *s); }
+                return 0;
+            }
             if (id == IDC_ADD) {
                 Binding b;
                 if (ReadEditor(h, *s, -1, b)) {
@@ -442,7 +524,7 @@ bool Show(HWND owner, std::vector<Binding>& bindings) {
         FreeLibrary(shcore);
     }
     const DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP, exStyle = WS_EX_DLGMODALFRAME | WS_EX_APPWINDOW;
-    RECT r{ 0, 0, MulDiv(800, dpi, 96), MulDiv(710, dpi, 96) };
+    RECT r{ 0, 0, MulDiv(800, dpi, 96), MulDiv(770, dpi, 96) };
     AdjustWindowRectExForDpi(&r, style, FALSE, exStyle, dpi);
     const int width = r.right - r.left, height = r.bottom - r.top;
     int x = std::max(area.left + ((area.right - area.left - width) / 2), area.left);

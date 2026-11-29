@@ -86,7 +86,7 @@ enum MenuId : UINT {
     ID_BRAND_COLORS, ID_STACKED, ID_SHOW_DISCONNECTED, ID_RECORD_HISTORY, ID_DIM_SLEEPING,
     ID_TRAY_WHEN_EMPTY, ID_MAKE_ROOM, ID_FAR_LEFT, ID_PERCENT_SIGN, ID_RING_STYLE, ID_BEFORE_APPS, ID_CONNECTION_ICONS, ID_KEEP_MOUSE_LAST_KNOWN, ID_SHORT_RUNTIME_ALERT, ID_HOVER_CARD, ID_HOVER_CHART, ID_TRAY_DEVICE_ICONS, ID_ANIMATE_CHARGING, ID_TRACK_SINCE, ID_TRACK_AWAKE, ID_TRACK_EMPTY, ID_RUNTIME_WIDGET, ID_MODE_MYFINDER, ID_CHARGED_ALERT, ID_TIERED_ALERTS, ID_DASHBOARD,
     ID_PLACE_AUTO, ID_PLACE_TOP, ID_PLACE_TRAY, ID_PLACE_BOTTOM,  // "Position on a vertical taskbar"
-    ID_HOTKEY_MIC, ID_HOTKEY_DEAFEN, ID_MIC_ICON, ID_SHORTCUTS, ID_MIC_STRIP,  // "Microphone and headset mute"
+    ID_HOTKEY_MIC, ID_HOTKEY_DEAFEN, ID_MIC_ICON, ID_SHORTCUTS, ID_MIC_STRIP, ID_SWITCH_OUTPUT,  // "Microphone and headset mute"
     ID_POSITION_FIRST = 700,  // "Position on the taskbar": ID_POSITION_FIRST + 0..5, then the custom value
     ID_POLL_FIRST = 500,  // "Check battery every": ID_POLL_FIRST + 0..7
     ID_LIMIT_OFF = 600, ID_LIMIT_FIRST,  // "Notify when charged to": off, then alerts::kChargeLimits
@@ -1074,6 +1074,24 @@ void SetMicInStrip(bool on) {
     RefreshMic();
 }
 
+// "Switch output/input device": makes the next connected device of the shortcut's list the default.
+void SwitchDevice(const hotkeys::Binding& b) {
+    bool input = b.action == hotkeys::Action::SwitchInput;
+    std::vector<std::wstring> list, available;
+    for (auto& d : b.cycle) list.push_back(d.id);
+    for (auto& d : audio_mute::ListDevices())
+        if (d.capture == input) available.push_back(d.id);
+    int next = hotkeys::NextDevice(list, audio_mute::DefaultId(input ? audio_mute::Flow::Capture : audio_mute::Flow::Render), available);
+    const wchar_t* title = input ? T(L"Switch input device") : T(L"Switch output device");
+    if (next < 0) { ShowAppNotice(title, T(L"Fewer than two of the chosen devices are connected.")); return; }
+    std::wstring name = audio_mute::DeviceName(b.cycle[next].id);
+    if (name.empty()) name = b.cycle[next].name;
+    if (!audio_mute::SetDefault(b.cycle[next].id)) { ShowAppNotice(T(L"Default device not changed"), name); return; }
+    ShowAppNotice(TF(input ? L"Input: {device}" : L"Output: {device}", { { L"device", name } }),
+                  TF(L"{device} is now the default.", { { L"device", name } }) + L"\n" +
+                      TF(L"Press {keys} to switch again.", { { L"keys", hotkeys::ComboText(b.combo) } }));
+}
+
 void OnHotkey(int id) {
     if (id < 1 || id > (int)g_bindings.size()) return;
     const hotkeys::Binding b = g_bindings[id - 1];
@@ -1103,6 +1121,10 @@ void OnHotkey(int id) {
             else ShowAppNotice(T(L"Default device not changed"), name);
             break;
         }
+        case hotkeys::Action::SwitchOutput:
+        case hotkeys::Action::SwitchInput:
+            SwitchDevice(b);
+            break;
     }
 }
 
@@ -2413,6 +2435,12 @@ void ShowMenu() {
                     TF(L"Mute or unmute the microphone ({keys})", { { L"keys", ShortcutKeys(hotkeys::Action::MicMute) } }).c_str());
         AppendMenuW(sub, MF_STRING | (deafen >= 0 && g_bindings[deafen].enabled ? MF_CHECKED : 0), ID_HOTKEY_DEAFEN,
                     TF(L"Mute or unmute the headset sound ({keys})", { { L"keys", ShortcutKeys(hotkeys::Action::Deafen) } }).c_str());
+        if (int sw = FirstBinding(hotkeys::Action::SwitchOutput); sw >= 0) {
+            std::wstring now = audio_mute::DeviceName(audio_mute::DefaultId(audio_mute::Flow::Render)), keys = hotkeys::ComboText(g_bindings[sw].combo);
+            std::wstring label = now.empty() ? std::wstring(T(L"Switch output device")) + L" (" + keys + L")"
+                                             : TF(L"Output: {device} (switch: {keys})", { { L"device", now }, { L"keys", keys } });
+            AppendMenuW(sub, MF_STRING, ID_SWITCH_OUTPUT, label.c_str());
+        }
         AppendMenuW(sub, MF_STRING, ID_SHORTCUTS, T(L"Keyboard shortcuts..."));
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(sub, MF_STRING | (g_micInStrip ? MF_CHECKED : 0) | (g_wantWidget ? 0 : MF_GRAYED), ID_MIC_STRIP,
@@ -2481,6 +2509,7 @@ void ShowMenu() {
         case ID_HOTKEY_MIC: ToggleMuteShortcut(hotkeys::Action::MicMute); break;
         case ID_HOTKEY_DEAFEN: ToggleMuteShortcut(hotkeys::Action::Deafen); break;
         case ID_SHORTCUTS: OpenShortcuts(); break;
+        case ID_SWITCH_OUTPUT: if (int i = FirstBinding(hotkeys::Action::SwitchOutput); i >= 0) SwitchDevice(g_bindings[i]); break;
         case ID_MIC_ICON: SetMicIcon(!g_micIcon); break;
         case ID_MIC_STRIP: SetMicInStrip(!g_micInStrip); break;
         case ID_TIERED_ALERTS: g_tieredAlerts = !g_tieredAlerts; SaveBoolSetting(L"TieredAlerts", g_tieredAlerts); break;

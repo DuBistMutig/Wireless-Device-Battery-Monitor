@@ -1,6 +1,6 @@
 #pragma once
 // "Keyboard shortcuts" window: change the mute shortcuts, add shortcuts that mute a chosen audio device or
-// make it the default, and search the shortcuts Windows and common apps already use.
+// make it the default, shortcuts that switch the default between ticked devices, and search the shortcuts Windows and common apps already use.
 #include <windows.h>
 
 #include <vector>
