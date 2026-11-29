@@ -296,6 +296,14 @@ Show on MyDockFinder (experimental) =
 # Now playing on the taskbar
 Show what is playing on the taskbar = 
 Nothing playing = 
+Now Playing position = 
+Next to the battery levels = 
+Centred in the free space = 
+Float on the desktop = 
+Main taskbar = 
+Every taskbar = 
+Lock position = 
+Reset position = 
 
 # Alerts and device dashboard (PR #3946), G435 estimate (PR #632)
 Battery almost empty =
