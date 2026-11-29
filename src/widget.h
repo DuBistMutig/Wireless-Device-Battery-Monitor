@@ -7,6 +7,7 @@
 #include <vector>
 #include "brands.h"
 #include "devices.h"
+#include "strip_place.h"
 
 struct WidgetItem {
     DeviceKind kind = DeviceKind::Other;
@@ -122,4 +123,20 @@ std::vector<MonitorOption> OtherMonitors();
 // Re-checks the taskbar layout and moves the widget if needed; call about once a second.
 // Returns false when the taskbar it was attached to is gone.
 bool Reposition();
+
+// ---- for other strips on the taskbar (the Now Playing strip) ----
+// Reads what is on `bar` (screen coordinates) to place another strip there with strip_place::Place(): the
+// notification area / clock, the taskbar apps (Windows 11, from the UI Automation lookup thread), and what must
+// stay uncovered: the battery strip, the Widgets button, News and Interests, and other apps' widgets while "Make
+// room for other taskbar widgets" is on. Never blocks; false when the taskbar is gone or hidden.
+bool ReadTaskbar(HWND bar, strip_place::Taskbar& out);
+// Taskbars the lookup thread measures for ReadTaskbar() (besides the battery strip's own); empty to stop.
+void MeasureTaskbars(const std::vector<HWND>& bars);
+// The other monitors' taskbars, in the order OtherMonitors() finds them (unsorted).
+std::vector<HWND> OtherTaskbars();
+// A monitor's lasting id (as OtherMonitors() / FindMonitor() use), for a monitor or a taskbar on it.
+std::wstring MonitorIdOf(HMONITOR mon);
+std::wstring TaskbarMonitorId(HWND bar);
+// The taskbar's accent colour while "Show accent colour on Start and taskbar" is on; false when it is off.
+bool AccentColor(COLORREF& c);
 }
