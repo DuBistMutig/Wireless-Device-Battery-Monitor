@@ -493,3 +493,16 @@ Ticks show the last choice made here =
 HeadsetControl was not found. = 
 {setting} changed on {name}. = 
 Could not change {setting} on {name}: {error} = 
+
+# App volumes (per-app volume mixer)
+App volumes... = 
+App volumes = 
+Open app volumes = 
+Volume = 
+System sounds = 
+Unknown app = 
+No apps are playing sound = 
+Remember app volumes = 
+Volume mixer = 
+{app} volume: {percent}% = 
+{app}: muted = 
