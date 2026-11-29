@@ -171,6 +171,24 @@ The full report is copied. Paste it into a GitHub issue if we ask for more detai
 Sending... = 
 Collecting the full report (this takes about 10 seconds)... = 
 request support for a device = 
+
+# Bug report window ("Report a bug...")
+Report a bug... = 
+report a bug = 
+Something not working right? Tell us what happened. Nothing personal is sent unless you type it, and you see exactly what is sent below. = 
+What happened? = 
+Which device? (optional) = 
+Not about one device = 
+no battery info = 
+Steps to make it happen again (optional) = 
+Include diagnostic info (app version, Windows build, device list) = 
+Describe the problem, then click Send. = 
+What happened = 
+(describe the problem) = 
+Steps = 
+Diagnostic info = 
+Thank you! Your bug report was sent. = 
+Your bug report was not saved ({reason}). Please try again later, or use "Copy full report" and post it on our Discord ({discord}). = 
 Other monitor = 
 Display {number} = 
 
@@ -249,6 +267,7 @@ The update was cancelled or could not start. Your current version was kept. =
 The update's signature is not valid, so it was not downloaded. Your current version was kept. = 
 This is a development build. Automatic release updates are disabled to preserve local changes. = 
 This is a portable or unregistered copy. Download the portable ZIP from the release page. = 
+BatteryHub was installed with Scoop. To update, run: scoop update batteryhub = 
 This release has no signed Windows installer yet. Please use Release notes to download it manually. = 
 This update is no longer available. Check for updates again. = 
 Update available: {version}... = 
