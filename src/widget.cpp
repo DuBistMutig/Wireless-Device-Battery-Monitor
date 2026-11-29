@@ -855,9 +855,18 @@ std::vector<Piece> Layout(int barW, int barH, int& width, int& height, const std
             Piece arcPiece{ std::move(arc), it.charging ? charge : it.low || it.alert ? red : fg, a, 0 };
             arcPiece.anchor = base;
             out.push_back(std::move(arcPiece));
-            Rgb own = it.color >= 0 ? Rgb{ (BYTE)(it.color >> 16), (BYTE)(it.color >> 8), (BYTE)it.color } : fg;
+            // Same colour rules as the normal layout: the device's own colour, else its brand colour (only set
+            // while brand colours are on), else the plain foreground. Brand colours keep their glow here too.
+            BrandColor rbc = AccentColor(it.accent, g_light);
+            Rgb own = it.color >= 0 ? Rgb{ (BYTE)(it.color >> 16), (BYTE)(it.color >> 8), (BYTE)it.color }
+                    : it.accent != Accent::None ? Rgb{ rbc.r, rbc.g, rbc.b } : fg;
             Piece glyph{ RenderMask(std::wstring(1, ItemGlyph(it)), ringIcons, g_light), it.alert ? red : own, a, 0 };
-            ImagePiece(it, Px(14), glyph.m, glyph.rgba);
+            bool image = ImagePiece(it, Px(14), glyph.m, glyph.rgba);
+            if ((it.glow || (it.accent != Accent::None && it.color < 0)) && !image && !it.dim) {
+                glyph.haloR = Px(2);
+                glyph.halo = Halo(glyph.m, glyph.haloR);
+                glyph.haloAlpha = g_light ? 60 : 140;
+            }
             glyph.anchor = base;
             glyph.bx = (d - glyph.m.w) / 2;
             glyph.by = (d - glyph.m.h) / 2;
@@ -1056,6 +1065,10 @@ bool PaintStrip(HWND wnd, HWND taskbar, bool hover, SIZE& size, std::vector<RECT
                         cv.Blend(xs[i] + xx, yy, xx < fill ? p.barColor : track, xx < fill ? p.alpha : 45 * p.alpha / 255);
             }
             if (!fixed) x += p.m.w + p.gapAfter;
+        } else if (p.haloR) {  // ring style's icon inside its ring, with the brand glow
+            xs[i] = xs[p.anchor] + p.bx;
+            ys[i] = ys[p.anchor] + p.by;
+            cv.Draw(p.halo, xs[i] - p.haloR, ys[i] - p.haloR, p.color, p.haloAlpha * p.alpha / 255);
         } else {  // caption: one-pixel outline in the taskbar's colour so it reads over the icon's lines
             xs[i] = xs[p.anchor] + p.bx;
             ys[i] = ys[p.anchor] + p.by;
