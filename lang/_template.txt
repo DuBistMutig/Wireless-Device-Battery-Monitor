@@ -90,6 +90,7 @@ Keep last known battery for mice =
 Move to tray when no devices =
 Show disconnected devices =
 Dim sleeping devices =
+Show time to empty in the menu and tooltips =
 Record battery history =
 Battery tracking = 
 Time since charge = 

@@ -201,7 +201,8 @@ constexpr UINT ID_IDLE_OFF = 880, ID_IDLE_FIRST = 881;  // "Disconnect idle Blue
 bool g_keepMouseLastKnown = false;  // with "Hide last known", still show mice (menu option, PR #1422)
 bool g_brandColors = false;  // off by default; known brands get their color (Razer green, Logitech blue, ...)
 std::atomic<DWORD> g_pollIntervalMs{ 60 * 1000 };  // set from the menu, read by the worker thread
-bool g_trackSince = false, g_trackAwake = false, g_trackEmpty = false;  // "Battery tracking" menu, off by default
+bool g_trackSince = false, g_trackAwake = false;  // "Battery tracking" menu, off by default
+bool g_trackEmpty = false;  // Display settings: time to empty in the menu and tooltips, off by default
 bool g_demo = false;         // --demo (see DemoDevices)
 bool g_trace = false;        // --trace: one line per poll in %TEMP%\wirelessbattery-trace.log (PR #303)
 std::atomic<long> g_lastCount{ 0 };  // devices in the previous poll, to spot one that went missing
@@ -2460,8 +2461,6 @@ void ShowMenu() {
         HMENU sub = CreatePopupMenu();
         AppendMenuW(sub, MF_STRING | (g_trackSince ? MF_CHECKED : 0), ID_TRACK_SINCE, T(L"Time since charge"));
         AppendMenuW(sub, MF_STRING | (g_trackAwake ? MF_CHECKED : 0), ID_TRACK_AWAKE, T(L"Awake time (rough)"));
-        UINT emptyFlags = MF_STRING | (g_trackEmpty ? MF_CHECKED : 0) | (g_recordHistory ? 0 : MF_GRAYED);
-        AppendMenuW(sub, emptyFlags, ID_TRACK_EMPTY, T(L"Estimated time to empty"));  // needs the recorded history
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Battery tracking"));
     }
     {
@@ -2609,6 +2608,8 @@ void ShowMenu() {
     AppendMenuW(display, emptyFlags, ID_TRAY_WHEN_EMPTY, T(L"Move to tray when no devices"));
     AppendMenuW(display, MF_STRING | (g_showDisconnectedDevices ? MF_CHECKED : 0), ID_SHOW_DISCONNECTED, T(L"Show disconnected devices"));
     AppendMenuW(display, MF_STRING | (g_dimSleeping ? MF_CHECKED : 0), ID_DIM_SLEEPING, T(L"Dim sleeping devices"));
+    AppendMenuW(display, MF_STRING | (g_trackEmpty ? MF_CHECKED : 0) | (g_recordHistory ? 0 : MF_GRAYED),
+                ID_TRACK_EMPTY, T(L"Show time to empty in the menu and tooltips"));  // needs the recorded history
     AppendMenuW(display, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(display, MF_STRING | (now_playing::Enabled() ? MF_CHECKED : 0), ID_NOW_PLAYING, T(L"Show what is playing on the taskbar"));
     now_playing::AddMenu(display, ID_NOW_PLAYING_FIRST);
