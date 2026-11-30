@@ -28,19 +28,39 @@ const std::vector<BYTE> kSc580Charging = Summed({ 0x30, 0x00, 0x01, 0x0B, 0x4D, 
 // SC580 cable, charge complete: state 2 keeps its 100.
 const std::vector<BYTE> kSc580Full = Summed({ 0x30, 0x00, 0x01, 0x0B, 0x4D, 0x31, 0x33, 0x37, 0x01, 0x16, 0x11,
                                               0xAA, 0x02, 0x64, 0x01 });
+// SC580 reply whose online flag (payload byte 10) is 0: the mouse is off, no level.
+const std::vector<BYTE> kSc580NoLink = Summed({ 0x30, 0x00, 0x01, 0x0B, 0x4D, 0x31, 0x33, 0x37, 0x01, 0x16, 0x11,
+                                              0xAA, 0x00, 0x5A, 0x00 });
+// SC580 status replies that carry no level.
+const std::vector<BYTE> kSc580Busy = Summed({ 0x30, 0x01 });
+const std::vector<BYTE> kSc580DataError = Summed({ 0x30, 0x03 });
 // AJ179 receiver, mouse on battery: 64%, charging 0, connected 1.
 const std::vector<BYTE> kAjazzAwake = Summed({ 0x10, 0x00, 0x01, 0x0B, 0x4D, 0x31, 0x37, 0x39, 0x01, 0x16, 0x11,
                                                0xAA, 0x00, 0x40, 0x01 });
-// Echoes with an all-zero payload: sum 0 matches the checksum byte 0.
-const std::vector<BYTE> kSc580ZeroEcho = { 0x30, 0x00, 0x01, 0x0B };
-const std::vector<BYTE> kAjazzZeroEcho = { 0x10, 0x00, 0x01, 0x0B };
+// Echoes with an all-zero 32-byte payload: sum 0 matches the checksum byte 0, so only the
+// zero-payload rule rejects them.
+std::vector<BYTE> ZeroEcho(BYTE command) {
+    std::vector<BYTE> frame(32, 0);
+    frame[0] = command;
+    return frame;
+}
+const std::vector<BYTE> kSc580ZeroEcho = ZeroEcho(0x30);
+const std::vector<BYTE> kAjazzZeroEcho = ZeroEcho(0x10);
 // Level 101: outside 0..100.
 const std::vector<BYTE> kSc580Over = Summed({ 0x30, 0x00, 0x01, 0x0B, 0x4D, 0x31, 0x33, 0x37, 0x01, 0x16, 0x11,
                                               0xAA, 0x00, 0x65, 0x01 });
 const std::vector<BYTE> kAjazzOver = Summed({ 0x10, 0x00, 0x01, 0x0B, 0x4D, 0x31, 0x37, 0x39, 0x01, 0x16, 0x11,
                                               0xAA, 0x00, 0x65, 0x01 });
 
-int failures = 0, writes = 0;
+// SC580 reply with status 2: the mouse is off.
+std::vector<BYTE> OfflineReply() {
+    std::vector<BYTE> frame(33, 0);
+    frame[0] = 0x30;
+    frame[1] = 0x02;
+    return frame;
+}
+
+int failures = 0, writes = 0, sc580Writes = 0, ajazzWrites = 0;
 bool writeOk = true;
 BYTE lastCommand = 0;
 std::vector<std::vector<BYTE>> sc580Replies, ajazzReplies;
@@ -56,6 +76,8 @@ void Check(bool result, const char* expression, int line) {
 
 void Reset() {
     writes = 0;
+    sc580Writes = 0;
+    ajazzWrites = 0;
     writeOk = true;
     lastCommand = 0;
     sc580Replies.clear();
@@ -86,12 +108,14 @@ bool HidDev::Write(const std::vector<BYTE>& data, int) {
     ++writes;
     if (data.size() == 33 && data[1] == 0x30) {
         lastCommand = 0x30;
+        ++sc580Writes;
         std::vector<BYTE> expected(33, 0);
         expected[1] = 0x30;
         expected[3] = 0x01;
         CHECK(data == expected);
     } else if (data.size() == 2 && data[0] == 0x00 && data[1] == 0x10) {
         lastCommand = 0x10;
+        ++ajazzWrites;
     } else {
         CHECK(false);
     }
@@ -150,36 +174,91 @@ int main() {
     CHECK(percent == 64 && !charging);
     CHECK(writes >= 2 && lastCommand == 0x10);
 
-    current = "zero-payload echo rejected on both commands, outputs untouched";
+    current = "a foreign 33-byte frame before silence: one SC580 write, no resend";
+    Reset();
+    sc580Replies = { std::vector<BYTE>(33, 0x99) };
+    percent = 42;
+    charging = true;
+    CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+    CHECK(sc580Writes == 1);
+
+    current = "SC580 Offline: no level, and no AJ179 frame";
+    Reset();
+    sc580Replies = { OfflineReply() };
+    percent = 42;
+    charging = true;
+    CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+    CHECK(ajazzWrites == 0 && percent == 42 && charging);
+
+    current = "SC580 reply without a link sends no AJ179 frame";
+    Reset();
+    sc580Replies = { kSc580NoLink };
+    percent = 42;
+    charging = true;
+    CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+    CHECK(ajazzWrites == 0 && percent == 42 && charging);
+
+    current = "SC580 Busy and DataError replies send no AJ179 frame";
+    for (const auto& reply : { kSc580Busy, kSc580DataError }) {
+        Reset();
+        sc580Replies = { reply };
+        percent = 42;
+        charging = true;
+        CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+        CHECK(ajazzWrites == 0 && sc580Writes == 1);
+    }
+
+    current = "SC580 zero-payload echo rejected, no AJ179 frame";
     Reset();
     sc580Replies = { kSc580ZeroEcho };
+    percent = 42;
+    charging = true;
+    CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+    CHECK(ajazzWrites == 0 && percent == 42 && charging);
+
+    current = "AJ179 zero-payload echo rejected";
+    Reset();
     ajazzReplies = { kAjazzZeroEcho };
     percent = 42;
     charging = true;
     CHECK(!CbmouseReadBattery(Collection(), percent, charging));
-    CHECK(percent == 42 && charging);
+    CHECK(ajazzWrites == 1 && percent == 42 && charging);
 
-    current = "level above 100 rejected on both commands";
+    current = "SC580 level above 100 rejected, no AJ179 frame";
     Reset();
     sc580Replies = { kSc580Over };
+    percent = 42;
+    charging = true;
+    CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+    CHECK(ajazzWrites == 0 && percent == 42 && charging);
+
+    current = "AJ179 level above 100 rejected";
+    Reset();
     ajazzReplies = { kAjazzOver };
     percent = 42;
     charging = true;
     CHECK(!CbmouseReadBattery(Collection(), percent, charging));
-    CHECK(percent == 42 && charging);
+    CHECK(ajazzWrites == 1 && percent == 42 && charging);
 
-    current = "sum mismatch rejected on both commands";
+    current = "SC580 sum mismatch: unusable reply, AJ179 is tried";
     Reset();
     auto sc580Damaged = kSc580Awake;
     sc580Damaged[31] ^= 0xFF;
     sc580Replies = { sc580Damaged };
+    percent = 42;
+    charging = true;
+    CHECK(!CbmouseReadBattery(Collection(), percent, charging));
+    CHECK(sc580Writes == 1 && ajazzWrites == 1 && percent == 42 && charging);
+
+    current = "AJ179 sum mismatch rejected";
+    Reset();
     auto ajazzDamaged = kAjazzAwake;
     ajazzDamaged[31] ^= 0xFF;
     ajazzReplies = { ajazzDamaged };
     percent = 42;
     charging = true;
     CHECK(!CbmouseReadBattery(Collection(), percent, charging));
-    CHECK(percent == 42 && charging);
+    CHECK(ajazzWrites == 1 && percent == 42 && charging);
 
     if (failures) {
         std::printf("CBMouse reader: %d failed checks\n", failures);

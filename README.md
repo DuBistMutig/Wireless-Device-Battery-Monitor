@@ -529,7 +529,7 @@ protocols. Bluetooth/UPower fallbacks, HeadsetControl and the remaining vendors 
 
 ## How it works
 
-Each vendor driver in [`src/drivers/`](src/drivers) recognises its devices by USB vendor and product ID, and only ever sends read-only battery queries. Unknown devices are never written to. The only writes are the opt-in [headset settings](#headset-settings-headsetcontrol-opt-in), sent through HeadsetControl when you click one. The generic fallbacks (HID battery usage, Bluetooth, XInput, HeadsetControl) only look at devices no vendor driver has claimed.
+Each vendor driver in [`src/drivers/`](src/drivers) recognises its devices by USB vendor and product ID, and only ever sends read-only battery queries. Unknown devices get vendor-protocol frames only from *Try to read unknown devices*, and then only battery queries. The only writes are the opt-in [headset settings](#headset-settings-headsetcontrol-opt-in), sent through HeadsetControl when you click one. The generic fallbacks (HID battery usage, Bluetooth, XInput, HeadsetControl) only look at devices no vendor driver has claimed.
 
 The taskbar widget is a layered child window of `Shell_TrayWnd`, placed left of `TrayNotifyWnd`. If Explorer restarts, it is re-created.
 

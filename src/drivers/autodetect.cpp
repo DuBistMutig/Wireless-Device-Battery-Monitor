@@ -12,8 +12,8 @@
 //   Airoha RACE    FF13:0001, 62-byte in/out  -> RACE get battery (endorfy.cpp, AKG, Audeze, Turtle Beach)
 //   EVision        FF1C:0092, 64-byte in/out  -> report 04 type 1A battery with echoed id (endorfy.cpp,
 //                  ATK, VGN, Redragon, Ajazz, AULA keyboards)
-//   XIBERIA        FF90/FF82:0001, 64-byte in/out -> report 55 65 00, then 55 10 01 (headset_chips.cpp)
-//   NuPhy          0001:0000, 65-byte in/out    -> report 0 55 05 00 21 01 20 (nuphy.cpp)
+//   XIBERIA        FF90/FF82:0001, 64-byte in/out, VID 36F9 only -> 55 65 00, then 55 10 01 (headset_chips.cpp)
+//   NuPhy          0001:0000, 65-byte in/out, VID 19F5 only -> report 0 55 05 00 21 01 20 (nuphy.cpp)
 //   Launcher       FF0A:0001, 65-byte in/out    -> Darmoshark frame 41 00 81 01, Keychron 4K fallback
 //   CBMouse        FF02:0000, 33-byte in/out    -> report 0 30 00 01, then 0 10 (aula.cpp)
 //   ATK Holtek     FF10:0001, 65/65, feature 9  -> feature 0 command 82 GetConfigData (atk_bitmouse.cpp)
@@ -28,16 +28,18 @@
 //   DriverCore     FFFF:0000, 65-byte feature only -> feature 0 command 83 (lamzu.cpp, Glorious, WLMouse,
 //                  Arbiter, Hitscan, G-Wolves; Rongyuan's FFFF:0002 is a different protocol)
 // Device requests that showed these layouts on ids no driver lists: 3738:00B0 (Compx), 32C2:0018
-// (Raigor), 1915:AE8C (Nordic status), 10D6:4801 and 4C4A:4155 (BLK).
+// (Raigor), 1915:AE8C (Nordic status).
 //
 // Every query is a read, but a device of another protocol could still take a foreign frame badly,
 // so the pass is narrow on purpose:
 //   * only products no driver claimed and no other entry shows (Bluetooth, a second id);
 //   * only exact layouts, never "a vendor page of at least N bytes";
 //   * never a product whose name says bootloader or firmware updater (autodetect_policy.h);
-//   * never a product its own vendor software assigns to another protocol (kysona_not_compx.h);
+//   * never a product a driver already looked up this poll, even without an answer (PollContext::lookedUp);
+//   * Compx and Semico skip products their vendor's software assigns to another protocol
+//     (kysona_not_compx.h);
 //   * a product that never answered is asked less and less often, and one that answered a family is
-//     asked with that family only (autodetect::Memory, kept in %LOCALAPPDATA%\WirelessBattery\autodetect.tsv).
+//     asked with that family only (autodetect::Memory, kept in %LOCALAPPDATA%\WirelessBattery\autodetect2.tsv).
 #include "drivers.h"
 #include "autodetect_policy.h"
 #include "family_readers.h"
@@ -46,8 +48,10 @@
 
 #include <atomic>
 #include <cstring>
+#include <cwctype>
 #include <ctime>
 #include <set>
+#include <vector>
 
 namespace {
 
@@ -60,7 +64,7 @@ bool IsRaigorLayout(const HidColl& c) {
 }
 
 bool IsNordicStatusLayout(const HidColl& c) {
-    return c.page() == 0xFFA0 && c.usage() == 0x0001 && c.inLen() == 0 && c.outLen() == 0 && c.featLen() >= 32;
+    return c.page() == 0xFFA0 && c.usage() == 0x0001 && c.inLen() == 0 && c.outLen() == 0 && c.featLen() == 74;
 }
 
 bool IsBlkLayout(const HidColl& c) {
@@ -72,14 +76,16 @@ bool IsRaceLayout(const HidColl& c) {
     return c.page() == 0xFF13 && c.usage() == 0x0001 && c.inLen() == 62 && c.outLen() == 62;
 }
 
-// The XIBERIA receiver shares FF90:0001 64/64 with the BLK headsets; BLK is tried first and rejects a
-// state byte outside 2/3/4/26, so an XIBERIA reply falls through to this reader. FF82:0001 is XIBERIA only.
+// XIBERIA receivers expose FF90:0001 or FF82:0001 64/64. BLK skips vendor 36F9 (BlkSkipsOther), so BLK and
+// XIBERIA never read each other's hardware when the XIBERIA dongle reports VID 36F9.
 bool IsXiberiaLayout(const HidColl& c) {
-    return (c.page() == 0xFF90 || c.page() == 0xFF82) && c.usage() == 0x0001 && c.inLen() == 64 && c.outLen() == 64;
+    return c.vid == 0x36F9 && (c.page() == 0xFF90 || c.page() == 0xFF82) && c.usage() == 0x0001 &&
+           c.inLen() == 64 && c.outLen() == 64;
 }
 
 bool IsNuphyLayout(const HidColl& c) {
-    return c.page() == 0x0001 && c.usage() == 0x0000 && c.inLen() == 65 && c.outLen() == 65 && c.featLen() == 0;
+    return c.vid == 0x19F5 && c.page() == 0x0001 && c.usage() == 0x0000 && c.inLen() == 65 && c.outLen() == 65 &&
+           c.featLen() == 0;
 }
 
 bool IsLauncherLayout(const HidColl& c) {
@@ -189,7 +195,7 @@ bool ReadXiberia(const HidColl& collection, DeviceStatus& status) {
     bool charging = false;
     if (!XiberiaQueryBattery(collection, percent, charging)) return false;
     status.percent = percent;
-    status.charging = charging;  // unknown for this protocol, never reported as on battery
+    status.charging = charging;  // unknown for this protocol; reported as not charging
     return true;
 }
 
@@ -281,50 +287,56 @@ bool ReadDriverCore(const HidColl& collection, DeviceStatus& status) {
     return true;
 }
 
-// 3554:FA09 is the BY keyboard receiver of issue #191: never a mouse frame, not even in the relaxed
-// match below (the Redragon K673 is woken by every request).
-bool CompxIsOther(uint16_t vid, uint16_t pid) { return kysona::IsNotCompx(vid, pid) || (vid == 0x3554 && pid == 0xFA09); }
+// Products the vendors assign to another protocol (kysona_not_compx.h): Compx and Semico skip them.
+bool ExcludedFromAutoDetect(uint16_t vid, uint16_t pid) { return kysona::IsNotCompx(vid, pid); }
+
+// XIBERIA headsets share FF90:0001 with BLK but answer the same 55 65 frame with the level in another
+// byte, so BLK must never read them. 10D6 dongles either never answer 55 65 (4801/4802) or are already
+// polled by hub_5565_headsets.cpp (0016/B011).
+bool BlkSkipsOther(uint16_t vid, uint16_t pid) {
+    return vid == 0x36F9 || (vid == 0x10D6 && (pid == 0x4801 || pid == 0x4802 || pid == 0x0016 || pid == 0xB011));
+}
+
+// CHERRY and Akko put a checksum in the EVision frame's id bytes, and the AULA X9 needs a START/END
+// transaction, so the EVision reader never gets their ids.
+bool EvisionSkipsOther(uint16_t vid, uint16_t pid) {
+    return vid == 0x046A || vid == 0x38EE || (vid == 0x320F && pid == 0x22A0);
+}
 
 struct FamilySpec {
     const wchar_t* label;    // tooltip: "Auto-detected (<label> protocol)"
-    const char* name;        // in the device key and in autodetect.tsv
+    const char* name;        // in the device key and in autodetect2.tsv
     DeviceKind defaultKind;  // when the collections do not tell
-    USHORT page, usage;      // the vendor channel, for the relaxed match
-    bool strong;             // reply validation strong enough for the relaxed match
     bool (*matches)(const HidColl&);
     bool (*read)(const HidColl&, DeviceStatus&);
     bool (*vendorAssignsOther)(uint16_t, uint16_t);  // the vendor's own software names another protocol
 };
 
-// Strong families first: the relaxed match (same page and usage, other report lengths) tries them in
-// this order and stops at the first validated reply.
-const FamilySpec kFamilies[] = {
-    { L"Compx", "compx", DeviceKind::Mouse, 0xFF02, 0x0002, true, IsCompxLayout, ReadCompx, CompxIsOther },
-    { L"ATK BitMouse", "bitmouse", DeviceKind::Mouse, 0xFF05, 0x0001, true, IsBitmouseLayout, ReadBitmouse, nullptr },
-    { L"Semico", "semico", DeviceKind::Keyboard, 0xFF02, 0x0002, true, IsSemicoLayout, ReadSemico, nullptr },
-    { L"Telink", "telink", DeviceKind::Mouse, 0x008C, 0x0001, true, IsTelinkLayout, ReadTelink, nullptr },
-    { L"Sinowealth", "sinowealth", DeviceKind::Mouse, 0xFF00, 0x0001, true, IsSinowealthLayout, ReadSinowealth, nullptr },
-    { L"EVision", "evision", DeviceKind::Keyboard, 0xFF1C, 0x0092, true, IsEvisionLayout, ReadEvision, nullptr },
-    { L"NuPhy", "nuphy", DeviceKind::Keyboard, 0x0001, 0x0000, true, IsNuphyLayout, ReadNuphy, nullptr },
-    { L"Launcher", "launcher", DeviceKind::Mouse, 0xFF0A, 0x0001, true, IsLauncherLayout, ReadLauncher, nullptr },
-    { L"ICARUS", "icarus", DeviceKind::Mouse, 0xFFB2, 0x0001, true, IsIcarusLayout, ReadIcarus, nullptr },
-    { L"CBMouse", "cbmouse", DeviceKind::Mouse, 0xFF02, 0x0000, true, IsCbmouseLayout, ReadCbmouse, nullptr },
-    { L"BLK", "blk", DeviceKind::Headset, 0xFF90, 0x0001, true, IsBlkLayout, ReadBlk, nullptr },
-    { L"XIBERIA", "xiberia", DeviceKind::Headset, 0xFF90, 0x0001, false, IsXiberiaLayout, ReadXiberia, nullptr },
-    { L"Airoha RACE", "race", DeviceKind::Headset, 0xFF13, 0x0001, true, IsRaceLayout, ReadRace, RaceIsOtherVendor },
-    { L"Raigor", "raigor", DeviceKind::Mouse, 0xFFB5, 0x0001, true, IsRaigorLayout, ReadRaigor, nullptr },
-    { L"DriverCore", "drivercore", DeviceKind::Mouse, 0xFFFF, 0x0000, false, IsDriverCoreLayout, ReadDriverCore, nullptr },
-    { L"Nordic status", "nordic", DeviceKind::Mouse, 0xFFA0, 0x0001, false, IsNordicStatusLayout, ReadNordicStatus, nullptr },
-    { L"YJX", "yjx", DeviceKind::Mouse, 0xFF01, 0x0010, false, IsYjxLayout, ReadYjx, nullptr },
-    { L"ATK Holtek", "holtek", DeviceKind::Mouse, 0xFF10, 0x0001, false, IsHoltekLayout, ReadHoltek, nullptr },
-};
+// EVision receivers are asked at most every 10 minutes by atk_keyboard.cpp so a sleeping keyboard is not
+// woken; the same pacing applies here.
+int MinAskIntervalSeconds(const FamilySpec& spec) { return std::strcmp(spec.name, "evision") == 0 ? 600 : 0; }
 
-// The relaxed match: same vendor page and usage as the family, report lengths not checked. Only for
-// families with strong reply validation and only on vendor pages, so a standard keyboard or mouse
-// collection never sees a vendor frame.
-bool IsLooseMatch(const HidColl& c, const FamilySpec& spec) {
-    return spec.strong && spec.page >= 0xFF00 && c.page() == spec.page && c.usage() == spec.usage;
-}
+// Order matters where two families share a page and usage; the VID gates keep them apart.
+const std::vector<FamilySpec> kFamilies = {
+    { L"Compx", "compx", DeviceKind::Mouse, IsCompxLayout, ReadCompx, ExcludedFromAutoDetect },
+    { L"ATK BitMouse", "bitmouse", DeviceKind::Mouse, IsBitmouseLayout, ReadBitmouse, nullptr },
+    { L"Semico", "semico", DeviceKind::Keyboard, IsSemicoLayout, ReadSemico, ExcludedFromAutoDetect },
+    { L"Telink", "telink", DeviceKind::Mouse, IsTelinkLayout, ReadTelink, nullptr },
+    { L"Sinowealth", "sinowealth", DeviceKind::Mouse, IsSinowealthLayout, ReadSinowealth, nullptr },
+    { L"EVision", "evision", DeviceKind::Keyboard, IsEvisionLayout, ReadEvision, EvisionSkipsOther },
+    { L"NuPhy", "nuphy", DeviceKind::Keyboard, IsNuphyLayout, ReadNuphy, nullptr },
+    { L"Launcher", "launcher", DeviceKind::Mouse, IsLauncherLayout, ReadLauncher, nullptr },
+    { L"ICARUS", "icarus", DeviceKind::Mouse, IsIcarusLayout, ReadIcarus, nullptr },
+    { L"CBMouse", "cbmouse", DeviceKind::Mouse, IsCbmouseLayout, ReadCbmouse, nullptr },
+    { L"BLK", "blk", DeviceKind::Headset, IsBlkLayout, ReadBlk, BlkSkipsOther },
+    { L"XIBERIA", "xiberia", DeviceKind::Headset, IsXiberiaLayout, ReadXiberia, nullptr },
+    { L"Airoha RACE", "race", DeviceKind::Headset, IsRaceLayout, ReadRace, RaceIsOtherVendor },
+    { L"Raigor", "raigor", DeviceKind::Mouse, IsRaigorLayout, ReadRaigor, nullptr },
+    { L"DriverCore", "drivercore", DeviceKind::Mouse, IsDriverCoreLayout, ReadDriverCore, nullptr },
+    { L"Nordic status", "nordic", DeviceKind::Mouse, IsNordicStatusLayout, ReadNordicStatus, nullptr },
+    { L"YJX", "yjx", DeviceKind::Mouse, IsYjxLayout, ReadYjx, nullptr },
+    { L"ATK Holtek", "holtek", DeviceKind::Mouse, IsHoltekLayout, ReadHoltek, nullptr },
+};
 
 std::wstring MemoryPath() {
     wchar_t appdata[MAX_PATH] = {};
@@ -332,7 +344,7 @@ std::wstring MemoryPath() {
     if (!length || length >= MAX_PATH) return {};
     std::wstring folder = std::wstring(appdata) + L"\\WirelessBattery";
     CreateDirectoryW(folder.c_str(), nullptr);
-    return folder + L"\\autodetect.tsv";
+    return folder + L"\\autodetect2.tsv";
 }
 
 void LoadMemory(autodetect::Memory& memory) {
@@ -371,26 +383,43 @@ void SetAutoDetectEnabled(bool on) { g_autoDetectEnabled = on; }
 void PollAutoDetect(PollContext& ctx) {
     if (!g_autoDetectEnabled) return;
     static autodetect::Memory memory;
+    // Last reading per product, so a paced family (EVision) keeps showing it between asks.
+    static std::map<std::pair<USHORT, USHORT>, DeviceStatus> lastStatus;
+    // A product that answered levellessly belongs to that family; no other family may probe it.
+    static std::map<std::pair<USHORT, USHORT>, const FamilySpec*> pinned;
     static bool loaded = false;
     if (!loaded) {
         LoadMemory(memory);
         loaded = true;
     }
     const uint64_t now = (uint64_t)std::time(nullptr);
+    // Products a driver already queried this poll (even without an answer) are left alone.
+    const std::set<std::pair<USHORT, USHORT>> vendorLookedUp = ctx.lookedUp;
+
+    // A product that vanished and came back (replug): its pacing restarts; misses, back-off and its pinned
+    // family stay.
+    std::set<std::pair<USHORT, USHORT>> present;
+    for (const auto& c : ctx.colls) present.insert({ c.vid, c.pid });
+    memory.ResetAskTimeForAbsent(present);
+    for (auto entry = lastStatus.begin(); entry != lastStatus.end();)
+        entry = present.count(entry->first) ? std::next(entry) : lastStatus.erase(entry);
 
     // In-memory checks first: most polls have no unclaimed product with a family layout, and then the
     // pass costs no device or container lookup at all.
     std::vector<const HidColl*> candidates;  // first collection of each such product
     std::set<std::pair<USHORT, USHORT>> seen;
     for (const auto& c : ctx.colls) {
-        if (ctx.IsClaimed(c.vid, c.pid) || autodetect::NeverProbe(c.vid, c.pid) || !seen.insert({ c.vid, c.pid }).second) continue;
-        for (const FamilySpec& spec : kFamilies)
-            if (!ctx.Find(c.vid, c.pid, spec.matches).empty() || !ctx.Find(c.vid, c.pid, [&spec](const HidColl& coll) {
-                    return IsLooseMatch(coll, spec);
-                }).empty()) {
+        if (ctx.IsClaimed(c.vid, c.pid) || autodetect::NeverProbe(c.vid, c.pid) || vendorLookedUp.count({ c.vid, c.pid }) ||
+            !seen.insert({ c.vid, c.pid }).second)
+            continue;
+        for (const FamilySpec& spec : kFamilies) {
+            if (spec.vendorAssignsOther && spec.vendorAssignsOther(c.vid, c.pid)) continue;
+            if (!memory.ShouldTry(autodetect::Key(spec.name, c.vid, c.pid), now)) continue;
+            if (!ctx.Find(c.vid, c.pid, spec.matches).empty()) {
                 candidates.push_back(&c);
                 break;
             }
+        }
     }
     if (candidates.empty()) return;
 
@@ -409,47 +438,79 @@ void PollAutoDetect(PollContext& ctx) {
 
         const FamilySpec* known = nullptr;  // the family this product answered before
         for (const FamilySpec& spec : kFamilies)
-            if (memory.Confirmed(autodetect::Key(spec.name, vid, pid))) known = &spec;
+            if (memory.Confirmed(autodetect::Key(spec.name, vid, pid)) &&
+                (!spec.vendorAssignsOther || !spec.vendorAssignsOther(vid, pid)))
+                known = &spec;
+        const FamilySpec* pinnedFamily = nullptr;  // a levelless answer keeps other families out
+        auto pin = pinned.find({ vid, pid });
+        if (pin != pinned.end()) pinnedFamily = pin->second;
 
-        // Exact layout first; then the relaxed match for products whose layout differs from the family
-        // (other report lengths, same vendor page and usage). A product its vendor's own software assigns
-        // to another protocol is only read by the family it names, never by the relaxed match.
+        // Exact layout only: a vendor page with other report lengths may belong to another protocol, and a
+        // wrong frame can keep a device awake (issue #191).
         const FamilySpec* used = nullptr;
-        DeviceStatus status;
-        const bool vendorNamesOtherProtocol = kysona::IsNotCompx(vid, pid);
-        for (int pass = 0; pass < 2 && !used; pass++) {
-            if (pass == 1 && vendorNamesOtherProtocol) break;
-            for (const FamilySpec& spec : kFamilies) {
-                if (known && known != &spec) continue;
-                if (spec.vendorAssignsOther && spec.vendorAssignsOther(vid, pid)) continue;
-                if (pass == 1 && !ctx.Find(vid, pid, spec.matches).empty()) continue;  // already asked exactly
-                std::vector<const HidColl*> matching;
-                if (pass == 0) {
-                    matching = ctx.Find(vid, pid, spec.matches);
-                } else {
-                    matching = ctx.Find(vid, pid, [&spec](const HidColl& coll) { return IsLooseMatch(coll, spec); });
-                }
-                if (matching.empty()) continue;
-                const std::string key = autodetect::Key(spec.name, vid, pid);
-                if (!memory.ShouldTry(key, now)) continue;
+        DeviceStatus answeredStatus;  // one per family: a reader may leave fields set when it fails
+        for (const FamilySpec& spec : kFamilies) {
+            if (known && known != &spec) continue;
+            if (pinnedFamily && pinnedFamily != &spec) continue;
+            if (spec.vendorAssignsOther && spec.vendorAssignsOther(vid, pid)) continue;
+            auto matching = ctx.Find(vid, pid, spec.matches);
+            if (matching.empty()) continue;
+            const std::string key = autodetect::Key(spec.name, vid, pid);
+            if (!memory.ShouldTry(key, now)) continue;
+            const int interval = MinAskIntervalSeconds(spec);
+            if (interval > 0 && memory.AskedRecently(key, now, (uint64_t)interval)) {
+                auto cached = lastStatus.find({ vid, pid });
+                if (cached != lastStatus.end()) ctx.Add(cached->second, vid, pid);  // no dimming between asks
+                else if (known) ctx.Claim(vid, pid);  // keep the dimmed entry out of the unsupported list
+                break;
+            }
 
-                bool answered = false;
-                for (const HidColl* collection : matching)
-                    if ((answered = spec.read(*collection, status))) break;
-                memory.Record(key, answered, now);
-                if (answered) used = &spec;
-                if (used) break;
+            DeviceStatus status;
+            bool answered = false;
+            for (const HidColl* collection : matching)
+                if ((answered = spec.read(*collection, status))) break;
+            // Only a real level confirms an unconfirmed family. An echo, a 55 0A and a state-0 reply are
+            // levelless; something answered, so no other family's frame goes out this poll.
+            const bool levelless = !status.connected || status.asleep || status.percent < 1 || status.percent > 100;
+            if (answered && !known && levelless) {
+                lastStatus.erase({ vid, pid });
+                pinned[{ vid, pid }] = &spec;  // only this family may talk to the product from now on
+                memory.Record(key, false, now, true);  // a real device that is off must not be lost
+                break;
+            }
+            memory.Record(key, answered, now, pinnedFamily != nullptr);
+            if (!answered) {
+                lastStatus.erase({ vid, pid });  // a dead device must not show its last level
+                if (known) ctx.Claim(vid, pid);  // keep the dimmed entry, keep it out of the unsupported list
+            }
+            if (answered && !status.connected) {
+                lastStatus.erase({ vid, pid });
+                ctx.Claim(vid, pid);  // receiver present, device off: the entry dims for graceSec (kysona.cpp, PR #145)
+                answered = false;
+            }
+            if (answered) {
+                used = &spec;
+                answeredStatus = status;
+                break;
             }
         }
         if (!used) continue;
+        DeviceStatus status = answeredStatus;
 
         status.key = L"auto:" + std::wstring(used->name, used->name + std::strlen(used->name)) + L":" + Hex4(vid) + L":" + Hex4(pid);
-        status.name = name.empty() ? L"Wireless device" : name;
-        status.kind = KindFromCollections(ctx.colls, vid, pid);
+        std::wstring generic = name;
+        for (auto& ch : generic) ch = (wchar_t)std::towlower(ch);
+        const bool genericName = name.empty() || generic.find(L"receiver") != std::wstring::npos ||
+                                 generic.find(L"dongle") != std::wstring::npos;
+        status.name = genericName ? (name.empty() ? L"Wireless device" : name) + L" (" + Hex4(vid) + L":" + Hex4(pid) + L")"
+                                  : name;
+        status.kind = used->defaultKind == DeviceKind::Mouse ? KindFromCollections(ctx.colls, vid, pid)
+                                                             : used->defaultKind;
         if (status.kind == DeviceKind::Other) status.kind = used->defaultKind;
         status.via = L"2.4 GHz receiver";
         status.detail = L"Auto-detected (" + std::wstring(used->label) + L" protocol)";
         status.graceSec = 1800;
+        lastStatus[{ vid, pid }] = status;
         ctx.Add(status, vid, pid);
     }
     if (memory.Changed()) SaveMemory(memory);

@@ -38,9 +38,8 @@ Reply ParseBattery(const std::vector<BYTE>& r, int& percent, bool& charging, boo
     if (r.size() < 4 || r[0] != kReportId || r[1] != kReadBattery) return Reply::None;
     const BYTE state = r[3];
     if (state == kStateSleep) return Reply::Off;
-    // Only the four documented states are BLK. An XIBERIA headset answers the same 55 65 frame with a
-    // zero at byte 2 and the level at byte 3, which would read as state 100 here; rejecting it lets the
-    // XIBERIA reader run instead of showing 0%.
+    // Only the four documented states are BLK. XIBERIA hardware (vendor 36F9) is skipped by the
+    // auto-detect family gate (BlkSkipsOther), because it puts the level in another byte.
     if (state != kStateDischarge && state != kStateCharging && state != kStateFull) return Reply::None;
     if (r[2] > 100) return Reply::None;
     percent = r[2];
@@ -73,7 +72,7 @@ Reply QueryBattery(const HidColl& c, int& percent, bool& charging, bool& full, b
 
 BlkReading BlkQuery(const HidColl& collection) {
     BlkReading reading;
-    bool opened = false;  // upstream's query reports whether it could open the collection; unused here
+    bool opened = false;  // set by the query, not needed here
     Reply got = QueryBattery(collection, reading.percent, reading.charging, reading.full, opened);
     reading.answered = got != Reply::None;
     reading.off = got == Reply::Off;

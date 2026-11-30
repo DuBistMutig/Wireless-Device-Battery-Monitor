@@ -172,7 +172,7 @@ bool LauncherQuery(HidDev& device, BYTE command, std::vector<BYTE>& reply) {
 }  // namespace
 
 // Launcher battery protocol on usage page FF0A, usage 0x0001, 65-byte input/output reports, shared
-// by two reply layouts that are tried in this order (family catalogue 6a row 7):
+// by two reply layouts that are tried in this order:
 //  1. Darmoshark M3S Pro on the Nordic 1K receiver (strong): 41 00 81 01 asks, the 64-byte payload
 //     sums to 0xA1, the reply starts 41 00 8C 01 and carries the percent at byte 6
 //     (darmoshark.cpp:113-134). This layout has no charging flag.

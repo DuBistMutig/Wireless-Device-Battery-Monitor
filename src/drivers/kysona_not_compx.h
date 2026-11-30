@@ -2,14 +2,15 @@
 // Products on the vendor ids PollKysona scans that their own vendor software assigns to another
 // protocol. PollKysona sends them no frames: an unclaimed device of another protocol (asleep, or
 // held by its vendor app) must not get Compx mouse frames, which can keep it awake (issue #191).
-// Every entry comes from the vendor's own device list, which names a protocol per product id:
+// Most entries come from the vendor's own device list, which names a protocol per product id:
 //   33E4: G-Wolves HUB, mouse.xyz/Config/env-models.json (XVI models = DriverCore, see glorious.cpp)
 //   3710: Pulsar HUB, bbb.pulsar.gg/cfg.json (keyboards)
 //   373B: ATK HUB 3.2.33, v3-hub.atkgear.com (solutionProvider BITMOUSE, HECHI, HOLTEK, TTGK,
 //         BOLUTEK, KTMICRO) and VGN HUB, drive.vgnlab.com.cn (customDeviceType weisheng)
 //   3770: Hitscan Control, control.hitscan.com (XVI SDK = DriverCore)
-// The ids PollKysona already skips with their own comment (373B:11CA/11CB/1203/1204/1178,
-// 3554:FA09/FB40) are not repeated here. Kept free of Win32 so a unit test can check the table.
+// PollKysona's own skips are listed here too (373B serial headsets and the 8K Nano dongle, 3554:FA09),
+// so the Compx and Semico families skip them as well. Kept free of Win32 so a unit test can check the
+// table.
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -69,6 +70,8 @@ inline constexpr uint32_t kNotCompx[] = {
     0x33E47917,  // G-Wolves HUB: DriverCore, HT-S2 Pro
     0x33E4FFFF,  // G-Wolves HUB: DriverCore, HSK Lite
     0x3554FA09,  // aula.cpp: BY keyboard receiver (Redragon K673 shares it, issue #191)
+    0x35BBA009,  // kysona.cpp: HECATE G2 headset, its 64-byte FF02:0002 speaks something else (#1358)
+    0x35BBA209,  // kysona.cpp: HECATE G2 headset, same
     0x37102402,  // Pulsar HUB: keyboard
     0x37102403,  // Pulsar HUB: keyboard
     0x37102404,  // Pulsar HUB: keyboard
@@ -92,9 +95,14 @@ inline constexpr uint32_t kNotCompx[] = {
     0x373B1148,  // ATK HUB: Hechi, Mouse 1K Dongle
     0x373B1154,  // ATK HUB: BitMouse, ATK ZERO
     0x373B1155,  // ATK HUB: BitMouse, Wireless mouse 8k dongle-L1
+    0x373B1178,  // kysona.cpp: ATK 8K Nano dongle (Holtek, atk_bitmouse.cpp)
     0x373B1196,  // ATK HUB: Hechi, Mouse 8K Dongle
+    0x373B11CA,  // kysona.cpp: ATK N9 Pro / Ultra serial headset (atk_serial.cpp)
+    0x373B11CB,  // kysona.cpp: ATK N9 Pro / Ultra serial headset
     0x373B11DB,  // ATK HUB: BitMouse, ATK A9 Pro Max 2.0 NK
     0x373B11DC,  // ATK HUB: BitMouse, NK mouse 8K NANO dongle
+    0x373B1203,  // kysona.cpp: ATK N9 Pro / Ultra serial headset
+    0x373B1204,  // kysona.cpp: ATK N9 Pro / Ultra serial headset
     0x373B120C,  // ATK HUB: TTGK headset
     0x373B1211,  // ATK HUB: BitMouse, ATK A9 Ultimate 3.0
     0x373B1213,  // ATK HUB: BitMouse, VXE V3 NK

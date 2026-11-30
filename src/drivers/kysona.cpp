@@ -172,11 +172,8 @@ void PollKysona(PollContext& ctx) {
         for (auto [vid, pid] : ctx.Products(vendor)) {
             // HATOR (379A): only the Quasar 3 PRO / Ultra / Ultima receivers speak this protocol; the other 379A ids are Rongyuan receivers and keyboards.
             if (vid == 0x379A && pid != 0x3328 && pid != 0x0CEC && pid != 0x3319) continue;
-            // ATK N9 Pro / N9 Ultra headsets speak a serial protocol (atk_serial.cpp) and the ATK 8K Nano
-            // dongle 1178 a Holtek feature-report protocol (atk_bitmouse.cpp); never send them mouse frames,
-            // even when they stay unclaimed (ATK app holding the port, mouse asleep).
-            if (vid == 0x373B && (pid == 0x11CA || pid == 0x11CB || pid == 0x1203 || pid == 0x1204 || pid == 0x1178)) continue;
-            // Likewise every product its vendor software assigns to another protocol (kysona_not_compx.h).
+            // The ATK serial headsets and the 8K Nano dongle are in kysona_not_compx.h with every other
+            // product its vendor software assigns to another protocol; none of them ever gets mouse frames.
             if (kysona::IsNotCompx(vid, pid)) continue;
             // 3554:FA09 is a BY keyboard receiver; FB40 is shared by BY keyboards and IO mice.
             // Keep both keyboard layouts excluded (issue #191). Probe FB40 only when it has

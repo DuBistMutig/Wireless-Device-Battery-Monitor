@@ -18,6 +18,9 @@ struct PollContext
     // Device keys that already had battery readings in the history when the app started (null in tests and
     // with history recording off). A driver can trust such a device to be real even when it is silent now.
     const std::set<std::wstring>* seenBefore = nullptr;
+    // Products a driver already looked at this poll (Find returned a collection for them). The
+    // auto-detect pass never probes these, even when the driver got no answer and did not claim them.
+    mutable std::set<std::pair<USHORT, USHORT>> lookedUp;
     bool SeenBefore(const std::wstring &key) const { return seenBefore && seenBefore->count(key) != 0; }
 
     bool IsClaimed(USHORT vid, USHORT pid) const { return claimed.count({vid, pid}) != 0; }
@@ -59,6 +62,7 @@ struct PollContext
         for (const auto &c : colls)
             if (c.vid == vid && c.pid == pid && pred(c))
                 r.push_back(&c);
+        if (!r.empty()) lookedUp.insert({ vid, pid });
         return r;
     }
 };

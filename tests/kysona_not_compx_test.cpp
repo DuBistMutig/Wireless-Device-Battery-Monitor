@@ -24,10 +24,10 @@ int main() {
     assert(!kysona::IsNotCompx(0x373B, 0x1272));  // VXE R1 Pro cable
     assert(!kysona::IsNotCompx(0x3770, 0x0200));  // Hitscan Hyperlight 1K receiver
 
-    // Ids PollKysona already skips with their own comment are not duplicated here, except 3554:FA09:
-    // it is in the table so the relaxed auto-detect match never sends any family's frame to it.
-    assert(!kysona::IsNotCompx(0x373B, 0x1178));
-    assert(kysona::IsNotCompx(0x3554, 0xFA09));
+    // PollKysona's own skips are listed too, so Compx and Semico never probe them.
+    assert(kysona::IsNotCompx(0x373B, 0x1178));  // ATK 8K Nano (Holtek)
+    assert(kysona::IsNotCompx(0x373B, 0x11CA));  // ATK N9 serial headset
+    assert(kysona::IsNotCompx(0x3554, 0xFA09));  // BY keyboard receiver, issue #191
 
     std::printf("Kysona exclusion tests passed (%zu ids, sorted, other protocols out, Compx in).\n",
                 std::size(kysona::kNotCompx));

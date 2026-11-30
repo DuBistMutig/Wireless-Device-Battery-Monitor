@@ -46,8 +46,9 @@ bool QueryStatus(HidDev& d, bool cable, DeviceStatus& s) {
 }  // namespace
 
 // Feature 51 command 06, as the vendors' own DeviceDriver.exe sends it. The reply carries the mouse's
-// vendor id at bytes 4-5, which is what identifies a Telink device (keychron.cpp:249-251 checks the same
-// bytes); the link bit at byte 10 differs per device and is not checked here.
+// vendor id at bytes 4-5, which identifies a Telink device (keychron.cpp:249-251 checks the same bytes).
+// Byte 10 carries the link like DecodeStatus reads it: mode 0 is the cable, mode 1 is the 2.4 GHz link and
+// bit 3 says the mouse is awake behind the receiver; mode 1 without bit 3 reports no live level.
 bool TelinkStatusRead(const HidColl& collection, USHORT vendorId, DeviceStatus& status) {
     HidColl statusCollection = collection;
     statusCollection.caps.FeatureReportByteLength = kStatusLength;  // report 51 is 21 bytes, not the 1001-byte macro report
@@ -64,9 +65,15 @@ bool TelinkStatusRead(const HidColl& collection, USHORT vendorId, DeviceStatus& 
         if (!device.GetFeature(0x51, reply) || reply.size() < 13) continue;
         if (reply[0] != 0x51 || reply[1] != 0x06 || reply[2] != 0x01) continue;
         if ((USHORT)(reply[4] | (reply[5] << 8)) != vendorId) continue;
-        if (reply[11] > 100 || reply[12] > 1) continue;
-        status.percent = reply[11];
-        status.charging = reply[12] == 0x01;
+        const BYTE mode = reply[10] & 7;
+        if (mode > 1) continue;  // neither cable nor 2.4 GHz
+        const bool connected = mode == 0 || (reply[10] & 8) != 0;  // cable, or receiver with the mouse linked
+        status.connected = connected;
+        if (connected) {
+            if (reply[11] > 100 || reply[12] > 1) continue;
+            status.percent = reply[11];
+            status.charging = reply[12] == 0x01;
+        }
         return true;
     } while (GetTickCount64() < deadline);
     return false;
