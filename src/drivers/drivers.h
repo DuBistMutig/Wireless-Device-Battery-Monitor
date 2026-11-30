@@ -208,6 +208,8 @@ void TagBluetoothControllers(PollContext& ctx);
 void PollUnsupported(PollContext& ctx);  // last: wireless mice / keyboards no driver could read, flagged `unsupported`
 void PollArmorX(PollContext& ctx);  // BigBigWon Armor X Pro: level over Bluetooth LE while on its 045E:0B12 dongle
 void PollGenericHid(PollContext &ctx);
+void SetAutoDetectEnabled(bool on);  // the menu option; off by default
+void PollAutoDetect(PollContext& ctx);  // unclaimed devices with the exact layout of a shared protocol family
 void PollBluetooth(PollContext &ctx);
 void PollXInput(PollContext &ctx);
 void PollMaono(PollContext &ctx);

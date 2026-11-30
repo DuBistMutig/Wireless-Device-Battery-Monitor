@@ -177,6 +177,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollJblSpeaker(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
     PollBluetooth(ctx);   // before the generic HID check: Windows' own level wins for the same device
     PollGenericHid(ctx);
+    PollAutoDetect(ctx);  // after every vendor driver and the standard battery check: shared protocol families
     PollArmorX(ctx);  // claims 045E:0B12 so the Xbox fallback skips the dongle's fake "Full" (PR #145)
     PollXInput(ctx);
     PollUnsupported(ctx);  // menu only: "No battery info"

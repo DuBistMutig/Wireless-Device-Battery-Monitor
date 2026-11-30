@@ -174,7 +174,8 @@ Collecting the full report (this takes about 10 seconds)... =
 request support for a device = 
 
 # Bug report window ("Report a bug...")
-Report a bug... = 
+Report a bug... =
+Try to read unknown devices (experimental) = 
 report a bug = 
 Something not working right? Tell us what happened. Nothing personal is sent unless you type it, and you see exactly what is sent below. = 
 What happened? = 

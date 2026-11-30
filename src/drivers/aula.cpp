@@ -474,7 +474,67 @@ void PollSc580(PollContext& ctx) {
     }
 }
 
+// --- CBMouse 33-byte summed battery frame, shared by the SC580 and the AJAZZ AJ179 ---
+// The AJ179 (misc_mice.cpp PollAjazz) answers the same layout with command 0x10 instead of the SC580's 0x30.
+
+constexpr BYTE kAjazzGetInfo = 0x10;
+
+// Decodes the payload (reply bytes 4..30, 27 bytes) of a frame whose checksum the caller already verified.
+// Both vendors put the charge state at payload[8], the level at payload[9] and the online / mouse-connected
+// flag at payload[10]. A zero-payload echo has sum 0 and passes the checksum, so it is rejected here.
+bool DecodeCbmousePayload(BYTE command, const std::vector<BYTE>& payload, int& percent, bool& charging) {
+    if (payload.size() < 27) return false;
+    bool payloadNonZero = false;
+    for (BYTE value : payload) payloadNonZero = payloadNonZero || value != 0;
+    if (!payloadNonZero) return false;
+    if (payload[10] == 0) return false;  // mouse asleep or out of range behind the receiver
+    if (payload[9] > 100) return false;
+    if (command == kScGetInfo) {
+        // Charge state: 0 on battery, 1 charging, 2 full. While charging the fixed 100 is not the real
+        // level, so the level stays unknown (-1) as in PollSc580; state 2 (full) keeps its 100.
+        charging = payload[8] == 1;
+        percent = charging ? -1 : payload[9];
+        return true;
+    }
+    if (command == kAjazzGetInfo) {
+        charging = payload[8] != 0;  // any non-zero charging flag
+        percent = payload[9];
+        return true;
+    }
+    return false;
+}
+
 }  // namespace
+
+// CBMouse 33-byte summed battery frame (usage page FF02, usage 0x0000, 33-byte in/out reports, report id 0).
+// The AULA SC580 is asked first (command 30 00 01, the read-only device info PollSc580 uses); if that brings
+// no valid reading, the AJAZZ AJ179 command (report id 0, command 10) is tried on the same collection.
+// `charging` is reply byte 12: SC580 charge state 1 (state 2 = full is not charging), AJ179 any non-zero.
+bool CbmouseReadBattery(const HidColl& collection, int& percent, bool& charging) {
+    HidDev device;
+    if (!device.Open(collection)) return false;
+
+    std::vector<BYTE> payload;
+    if (Sc580Info(device, payload) == ScResult::Ok &&
+        DecodeCbmousePayload(kScGetInfo, payload, percent, charging))
+        return true;
+
+    // AJ179: 33-byte report, report id 0, command 10, zero payload (checksum 0). The reply echoes 10 with
+    // status 0; frames of other commands and damaged frames are skipped until the deadline.
+    device.Flush();
+    if (!device.Write({ 0x00, kAjazzGetInfo })) return false;
+    const ULONGLONG deadline = GetTickCount64() + 1500;
+    std::vector<BYTE> reply;
+    while ((LONGLONG)deadline - (LONGLONG)GetTickCount64() > 0) {
+        int remainingMs = (int)((LONGLONG)deadline - (LONGLONG)GetTickCount64());
+        if (device.Read(reply, remainingMs) < 0) return false;
+        if (reply.size() < 32 || reply[0] != kAjazzGetInfo || reply[1] != 0) continue;
+        if (reply[31] != SumRange(reply, 4, 31)) continue;
+        std::vector<BYTE> ajazzPayload(reply.begin() + 4, reply.begin() + 31);
+        return DecodeCbmousePayload(kAjazzGetInfo, ajazzPayload, percent, charging);
+    }
+    return false;
+}
 
 void PollAula(PollContext& ctx) {
     PollSc580(ctx);

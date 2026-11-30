@@ -54,6 +54,18 @@ test: test-update-core test-update-win test-update-signature
 	./build/armorx_trend_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/kysona_hide_test.cpp -o build/kysona_hide_test.exe
 	./build/kysona_hide_test.exe
+	$(CXX) $(CXXFLAGS) tests/headset_chips_test.cpp src/drivers/headset_chips.cpp -o build/headset_chips_test.exe
+	./build/headset_chips_test.exe
+	$(CXX) $(CXXFLAGS) tests/launcher_reader_test.cpp src/drivers/darmoshark.cpp -o build/launcher_reader_test.exe
+	./build/launcher_reader_test.exe
+	$(CXX) $(CXXFLAGS) tests/cbmouse_reader_test.cpp src/drivers/aula.cpp -o build/cbmouse_reader_test.exe
+	./build/cbmouse_reader_test.exe
+	$(CXX) $(CXXFLAGS) tests/holtek_reader_test.cpp src/drivers/atk_bitmouse.cpp -o build/holtek_reader_test.exe
+	./build/holtek_reader_test.exe
+	$(CXX) $(CXXFLAGS) tests/autodetect_test.cpp src/drivers/autodetect.cpp -o build/autodetect_test.exe
+	./build/autodetect_test.exe
+	$(CXX) -std=c++17 -O2 -Wall tests/kysona_not_compx_test.cpp -o build/kysona_not_compx_test.exe
+	./build/kysona_not_compx_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Isrc tests/airpods_protocol_test.cpp -o build/airpods_protocol_test.exe
 	./build/airpods_protocol_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/reading_freshness_test.cpp -o build/reading_freshness_test.exe

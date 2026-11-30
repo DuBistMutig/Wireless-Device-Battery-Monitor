@@ -16,6 +16,7 @@
 // kept as asleep with its last value, so the 2.4 GHz connection no longer drops out of the list after the
 // grace period while the headset is idle or on its cable. One query is resent before giving up.
 #include "drivers.h"
+#include "family_readers.h"
 
 namespace {
 
@@ -37,6 +38,9 @@ Reply ParseBattery(const std::vector<BYTE>& r, int& percent, bool& charging, boo
     if (r.size() < 4 || r[0] != kReportId || r[1] != kReadBattery) return Reply::None;
     const BYTE state = r[3];
     if (state == kStateSleep) return Reply::Off;
+    // Only the four documented states are BLK. An XIBERIA headset answers the same 55 65 frame with a
+    // zero at byte 2 and the level at byte 3, which would read as state 100 here; rejecting it lets the
+    // XIBERIA reader run instead of showing 0%.
     if (state != kStateDischarge && state != kStateCharging && state != kStateFull) return Reply::None;
     if (r[2] > 100) return Reply::None;
     percent = r[2];
@@ -66,6 +70,15 @@ Reply QueryBattery(const HidColl& c, int& percent, bool& charging, bool& full, b
 }
 
 }  // namespace
+
+BlkReading BlkQuery(const HidColl& collection) {
+    BlkReading reading;
+    bool opened = false;  // upstream's query reports whether it could open the collection; unused here
+    Reply got = QueryBattery(collection, reading.percent, reading.charging, reading.full, opened);
+    reading.answered = got != Reply::None;
+    reading.off = got == Reply::Off;
+    return reading;
+}
 
 void PollMchoseV9Pro(PollContext& ctx) {
     if (ctx.IsClaimed(kVid, kPid)) return;
