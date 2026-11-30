@@ -192,6 +192,16 @@ int main() {
     assert(ctx.out.size() == 1 && ctx.out[0].name == L"AJAZZ wireless mouse" && routes == 0);  // stub product name
     Unplug();
 
+    // The 3151:402D mouse keeps its last reading while it sleeps; other mice on shared docks do not.
+    Reset();
+    ctx = Poll(Collection(0x3151, 0x402D, L"r3"));
+    assert(ctx.out.size() == 1 && ctx.out[0].kind == DeviceKind::Mouse && ctx.out[0].graceSec == 1800);
+    Unplug();
+    Reset();
+    ctx = Poll();
+    assert(ctx.out.size() == 1 && ctx.out[0].graceSec == 0);
+    Unplug();
+
     // Collections other than the vendor control one are not opened.
     Reset();
     HidColl wrongIface = Collection(), wrongUsage = Collection();
