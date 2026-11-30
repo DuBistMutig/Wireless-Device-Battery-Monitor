@@ -6,6 +6,7 @@
 //    Earbuds that send Google Fast Pair battery broadcasts get their left / right / case split from
 //    those (fastpair.cpp); Windows itself only has one level for them.
 #include "drivers.h"
+#include "battery_sanity.h"
 #include "bluetooth_identity.h"
 #include "ble_adverts.h"
 
@@ -301,7 +302,7 @@ void PollGenericHid(PollContext& ctx) {
         s.via = L"HID";
         s.kind = KindFromCollections(ctx.colls, c.vid, c.pid);
         if (s.kind == DeviceKind::Other) s.kind = GuessKind(s.name);
-        s.percent = pct;
+        s.percent = battery_sanity::GenericLevel(pct, s.charging);  // a declared but unused field reads 0
         ctx.Add(s, c.vid, c.pid);
     }
 }
@@ -394,7 +395,7 @@ void PollBluetooth(PollContext& ctx) {
         // Preserve the name fallback for devices already reported by non-Bluetooth drivers.
         if (IsDuplicateBluetoothDevice(s, ctx.out)) continue;
         s.via = L"Bluetooth";
-        s.percent = f.pct;
+        s.percent = battery_sanity::GenericLevel(f.pct, false);  // Windows reports 0 for a level it never got
         auto cod = containerCod.find(cid);
         s.kind = cod != containerCod.end() ? KindFromClassOfDevice(cod->second) : DeviceKind::Other;
         if (s.kind == DeviceKind::Other) {
