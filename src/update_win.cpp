@@ -1,4 +1,5 @@
 #include "update_win.h"
+#include "packaged.h"
 #include "app_version.h"
 #include "update_apply.h"
 #include "update_signature.h"
@@ -226,6 +227,7 @@ void CleanOldDownloads() {
 }
 
 void Initialize() {
+    if (packaged::IsPackaged()) return;  // the Microsoft Store updates the packaged app
     startupMessage = ReportFinishedUpdate(GetCommandLineW());
     CleanOldDownloads();
     started = GetTickCount64();
@@ -250,7 +252,7 @@ void Initialize() {
 }
 
 void Tick(HWND owner) {
-    if (dialogOpen || shuttingDown) return;
+    if (packaged::IsPackaged() || dialogOpen || shuttingDown) return;
     if (startupMessage) {
         const wchar_t* message = startupMessage;
         startupMessage = nullptr;
@@ -302,7 +304,7 @@ void Shutdown() {
 
 bool Busy() { return dialogOpen || operation != Operation::Idle; }
 bool AutomaticEnabled() { return automatic && appversion::official; }
-bool Supported() { return appversion::official; }
+bool Supported() { return appversion::official && !packaged::IsPackaged(); }
 void ToggleAutomatic() {
     if (!appversion::official) return;
     automatic = !automatic;

@@ -54,6 +54,7 @@
 #include "headset_settings.h"
 #include "drivers/headsetcontrol.h"
 #include "now_playing.h"
+#include "packaged.h"
 
 void SetAutoDetectEnabled(bool on);  // src/drivers/autodetect.cpp
 #include "app_volume.h"
@@ -632,6 +633,7 @@ void SavePollSeconds(DWORD seconds) {
 }
 
 bool AutostartEnabled() {
+    if (packaged::IsPackaged()) return false;  // the startup task is managed in Windows settings
     wchar_t buf[MAX_PATH * 2];
     DWORD sz = sizeof(buf);
     if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr, buf, &sz) != ERROR_SUCCESS) return false;
@@ -639,6 +641,10 @@ bool AutostartEnabled() {
 }
 
 void SetAutostart(bool on) {
+    if (packaged::IsPackaged()) {  // MSIX: the manifest's startup task, switched on or off by the user in Windows
+        ShellExecuteW(nullptr, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     HKEY k;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
     if (on) {
@@ -2691,18 +2697,21 @@ void ShowMenu() {
     AppendMenuW(m, MF_STRING, ID_APP_VOLUMES, T(L"App volumes..."));
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
-    AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
+    if (packaged::IsPackaged()) AppendMenuW(m, MF_STRING, ID_AUTOSTART, T(L"Start with Windows (Windows settings)..."));
+    else AppendMenuW(m, MF_STRING | (AutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, T(L"Start with Windows"));
     AppendMenuW(m, MF_STRING, ID_REPORT, T(L"Request support for a device..."));
     AppendMenuW(m, MF_STRING, ID_REPORT_BUG, T(L"Report a bug..."));
     AppendMenuW(m, MF_STRING | (g_autoDetect ? MF_CHECKED : 0), ID_AUTO_DETECT, T(L"Try to read unknown devices (experimental)"));
     AppendMenuW(m, MF_STRING, ID_SUPPORT, T(L"Support the project..."));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING | (updates::Busy() ? MF_GRAYED : 0), ID_UPDATE, updates::MenuLabel().c_str());
-    AppendMenuW(m, MF_STRING, ID_INSTALL_OTHER, T(L"Install another version..."));
-    UINT updateFlags = MF_STRING | (updates::AutomaticEnabled() ? MF_CHECKED : 0) |
-                       (updates::Supported() ? 0 : MF_GRAYED);
-    AppendMenuW(m, updateFlags, ID_AUTO_UPDATE, T(L"Automatically check for updates"));
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (!packaged::IsPackaged()) {  // the Microsoft Store updates the packaged app
+        AppendMenuW(m, MF_STRING | (updates::Busy() ? MF_GRAYED : 0), ID_UPDATE, updates::MenuLabel().c_str());
+        AppendMenuW(m, MF_STRING, ID_INSTALL_OTHER, T(L"Install another version..."));
+        UINT updateFlags = MF_STRING | (updates::AutomaticEnabled() ? MF_CHECKED : 0) |
+                           (updates::Supported() ? 0 : MF_GRAYED);
+        AppendMenuW(m, updateFlags, ID_AUTO_UPDATE, T(L"Automatically check for updates"));
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    }
     AppendMenuW(m, MF_STRING, ID_EXIT, T(L"Exit"));
     icons.Set(m, ID_APP_VOLUMES, false, 0xE767);     // Volume
     icons.Set(m, ID_REFRESH, false, 0xE72C);         // Refresh
