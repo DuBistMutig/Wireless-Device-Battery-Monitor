@@ -2685,7 +2685,6 @@ void ShowMenu() {
                                              : TF(L"Output: {device} (switch: {keys})", { { L"device", now }, { L"keys", keys } });
             AppendMenuW(sub, MF_STRING, ID_SWITCH_OUTPUT, label.c_str());
         }
-        AppendMenuW(sub, MF_STRING, ID_SHORTCUTS, T(L"Keyboard shortcuts..."));
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(sub, MF_STRING | (g_micInStrip ? MF_CHECKED : 0) | (g_wantWidget ? 0 : MF_GRAYED), ID_MIC_STRIP,
                     T(L"Show the microphone state next to the devices"));
@@ -2695,6 +2694,7 @@ void ShowMenu() {
     }
     AppendMenuW(m, MF_STRING | (g_headsetControls ? MF_CHECKED : 0), ID_HEADSET_CONTROLS, T(L"Headset controls (HeadsetControl)"));
     AppendMenuW(m, MF_STRING, ID_APP_VOLUMES, T(L"App volumes..."));
+    AppendMenuW(m, MF_STRING, ID_SHORTCUTS, T(L"Keyboard shortcuts..."));
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
     if (packaged::IsPackaged()) AppendMenuW(m, MF_STRING, ID_AUTOSTART, T(L"Start with Windows (Windows settings)..."));
@@ -2714,6 +2714,7 @@ void ShowMenu() {
     }
     AppendMenuW(m, MF_STRING, ID_EXIT, T(L"Exit"));
     icons.Set(m, ID_APP_VOLUMES, false, 0xE767);     // Volume
+    icons.Set(m, ID_SHORTCUTS, false, 0xE765);       // Keyboard
     icons.Set(m, ID_REFRESH, false, 0xE72C);         // Refresh
     icons.Set(m, ID_REPORT, false, 0xE897);          // Help
     icons.Set(m, ID_REPORT_BUG, false, 0xEBE8);      // Bug

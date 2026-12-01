@@ -118,7 +118,7 @@ Turn off **Record battery history** in the menu to stop saving readings; what wa
 
 **Microphone and headset mute** in the menu turns on two global shortcuts (both off by default): **Ctrl+Alt+Shift+M** mutes or unmutes the default microphone, and **Ctrl+Alt+Shift+D** mutes or unmutes the default playback device (deafen the headset). They work in any app and set both the default and the default communications device, so voice chat apps follow. A quiet notification shows the new state. Ctrl+Alt+Shift is used because Ctrl+Alt is AltGr on many keyboard layouts and shortcuts such as Ctrl+K belong to apps; if another app already owns a combination, BatteryHub says so instead of taking it.
 
-**Keyboard shortcuts...** (same submenu) opens a window to change the keys and add more shortcuts:
+**Keyboard shortcuts...** (in the main menu) opens a window to change the keys and add more shortcuts:
 
 - **Change the keys:** select a shortcut, click the *Keys* box, press the new combination and click *Save to the selected one*. Tick or untick a shortcut to turn it on or off. A combination needs Ctrl or Alt, so normal typing is never taken.
 - **Shortcuts for one device:** choose *Mute a device* to mute or unmute a particular microphone or speaker/headset (not just the Windows default), or *Make a device the default* to switch Windows' default playback or recording device to it, e.g. one shortcut for the headset and one for the speakers. A device that is unplugged keeps its shortcut and works again when it comes back.
