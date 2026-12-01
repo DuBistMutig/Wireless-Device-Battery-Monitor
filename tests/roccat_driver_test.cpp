@@ -89,6 +89,11 @@ bool HidDev::Open(const HidColl& c) {
 }
 void HidDev::Close() {}
 void HidDev::Flush() { ++flushes; }
+// The Kone XP Air path (feature reports on FF03:FF00) is not exercised here; its decoder has its
+// own test. The simulated receiver never exposes those collections.
+bool HidDev::OpenFeatureOnly(const HidColl&) { return false; }
+bool HidDev::SetFeature(const std::vector<BYTE>&) { return false; }
+bool HidDev::GetFeature(BYTE, std::vector<BYTE>&) { return false; }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     ++writes;
     lastWrite = data;
