@@ -101,6 +101,8 @@ Drag or click a slider, turn the mouse wheel over it, or use the keyboard: Up / 
 
 A keyboard shortcut can open it too: in **Keyboard shortcuts...** choose *Open app volumes* (suggested **Ctrl+Alt+Shift+V**).
 
+Or give it its own tray icon: **Show a volume mixer icon in the tray** (off by default, `MixerTrayIcon`) adds a speaker icon that shows the master volume. Left-click it to open the mixer, turn the mouse wheel over it to change the master volume, middle-click to mute.
+
 **Remember app volumes** (the check box at the bottom, off by default, `RememberAppVolumes`) keeps each app's last level, by exe name, in `AppVolumes` and puts it back when that app starts a new audio session. Windows usually restores app levels itself; this helps when it doesn't (for example after an app update moves it to a new folder).
 
 ## Battery history & insights

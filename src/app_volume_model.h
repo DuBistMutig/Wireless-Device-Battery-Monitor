@@ -33,6 +33,22 @@ inline int ApplyWheel(int percent, int delta, int& remainder, int perNotch = 2) 
     return std::min(100, std::max(0, percent + notches * perNotch));
 }
 
+// The speaker glyph (Segoe Fluent Icons / MDL2 Assets) for a level: crossed out when muted, else 0..3 waves.
+inline wchar_t LevelGlyph(int percent, bool muted) {
+    if (muted) return 0xE74F;      // Mute
+    if (percent <= 0) return 0xE992;  // Volume0
+    return percent < 34 ? 0xE993 : percent < 67 ? 0xE994 : 0xE995;  // Volume1..3
+}
+
+// What the mixer tray icon shows, as one number, so it is redrawn only when that changes:
+// kNoDevice without a playback device, kMuted when muted, else the master volume in percent.
+constexpr int kNoDevice = -2, kMuted = -1;
+inline int TrayIconState(bool present, float scalar, bool muted) {
+    if (!present) return kNoDevice;
+    if (muted) return kMuted;
+    return ToPercent(scalar);
+}
+
 // The percent for a click or drag at x on a track from left to right (inclusive ends).
 inline int PercentAt(int x, int left, int right) {
     if (right <= left) return 0;
