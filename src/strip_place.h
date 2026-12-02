@@ -185,6 +185,24 @@ inline bool PlaceNear(const Taskbar& t, int centre, int length, int thickness, i
     return true;
 }
 
+// The centre to save for a strip dropped at `centre` on `t`: where PlaceNear() puts it with `keepClear` (another strip
+// that is placed around this one and must not be pushed away, e.g. Now Playing beside the battery strip) blocked too,
+// each widened by `margin` along the bar: that strip's own gap plus slack for the rounding of the saved fraction. The
+// strip is later placed without `keepClear`, so a spot clear of it now keeps both where they are (no strip has to
+// move, nothing bounces). False when nothing fits; `t` is copied, not changed.
+inline bool DropCentre(Taskbar t, const std::vector<Rect>& keepClear, int margin, int centre, int length, int thickness, int gap,
+                       int& out) {
+    for (Rect r : keepClear) {
+        if (t.vertical) r.top -= margin, r.bottom += margin;
+        else r.left -= margin, r.right += margin;
+        t.others.push_back(r);
+    }
+    Rect r;
+    if (!PlaceNear(t, centre, length, thickness, gap, r)) return false;
+    out = t.vertical ? (r.top + r.bottom) / 2 : (r.left + r.right) / 2;
+    return true;
+}
+
 // Saved position of a floating window: where it sits in a monitor's work area, as fractions (0..10000) of the
 // room it can move in, so it keeps its place (a corner stays a corner) when the resolution changes.
 inline Rect FloatRect(const Rect& work, int w, int h, int margin, int fx, int fy) {

@@ -2142,6 +2142,24 @@ void Drop(bool commit) {
         // and a vertical bar, it centres on the mouse.
         int along = t.vertical ? c.y : c.x;
         int centre = t.vertical == g_dragVertical ? along + (int)std::lround((0.5 - g_grabFrac) * g_dragLen) : along;
+        // Snap to the nearest spot that is free of the Now Playing strip too, and save that: the battery strip never
+        // steps around Now Playing afterwards (Now Playing steps around it), so a drop on top of it would push it away.
+        strip_place::Taskbar bars;
+        if (t.vertical == g_dragVertical && widget::ReadBar(target, bars, false)) {
+            const UINT src = GetDpiForWindow(g_dragBar), dst = GetDpiForWindow(target);
+            const int dpi = dst ? (int)dst : 96;
+            const int len = MulDiv(g_dragLen, dpi, src ? (int)src : 96);
+            const int thick = t.vertical ? br.right - br.left : br.bottom - br.top;
+            std::vector<strip_place::Rect> keep;
+            for (HWND np = FindWindowExW(target, nullptr, L"WirelessBatteryNowPlaying", nullptr); np;
+                 np = FindWindowExW(target, np, L"WirelessBatteryNowPlaying", nullptr)) {
+                RECT r{};
+                if (IsWindowVisible(np) && GetWindowRect(np, &r) && r.right > r.left) keep.push_back({ r.left, r.top, r.right, r.bottom });
+            }
+            // Now Playing keeps 4 px from its neighbours; 3 px more cover the saved fraction's rounding.
+            int snapped = 0;
+            if (strip_place::DropCentre(bars, keep, MulDiv(4, dpi, 96) + 3, centre, len, thick, MulDiv(2, dpi, 96), snapped)) centre = snapped;
+        }
         SaveAlong(strip_place::AlongFraction(t, centre));
         // Dropped on another monitor's taskbar: the strip moves there (only that monitor shows it).
         if (target != g_dragBar) {
