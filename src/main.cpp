@@ -1,6 +1,7 @@
 // BatteryHub - tray app showing the battery level of wireless mice, headsets and Bluetooth devices.
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <commdlg.h>
 #include <dbt.h>
 #include <initguid.h>
@@ -77,6 +78,7 @@ constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
 constexpr UINT_PTR TIMER_RESUME = 4;
 constexpr UINT_PTR TIMER_MIXER_HOVER = 5;  // while the mouse is over the mixer tray icon: has it left?
+constexpr UINT_PTR TIMER_TRAY_PROMOTE = 6;  // a tray icon the user just turned on: move it out of the overflow
 constexpr GUID kConsoleDisplayStateGuid = {
     0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 }
 };
@@ -1101,11 +1103,78 @@ void UpdateMicWatch() {
     else audio_mute::Unwatch();
 }
 
+// Windows 11 puts every new tray icon in the hidden overflow (^) menu, so an icon the user just turned on
+// from our menu seems not to appear. The shell keeps one HKCU\Control Panel\NotifyIconSettings\<n> key per
+// icon (executable path + uID), written shortly after NIM_ADD; IsPromoted = 1 there is the same as switching
+// it on under Settings > Personalization > Taskbar > Other system tray icons, and Explorer applies it at once.
+// Only called when the user turns an icon on, never at start-up, so hiding it again in Settings sticks.
+std::set<UINT> g_promotePending;
+int g_promoteTries = 0;
+
+bool SamePath(std::wstring a, const std::wstring& b) {
+    if (a.size() > 38 && a[0] == L'{' && a[37] == L'}') {  // "{known folder GUID}\rest"
+        GUID id;
+        PWSTR base = nullptr;
+        if (SUCCEEDED(CLSIDFromString(a.substr(0, 38).c_str(), &id)) &&
+            SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &base)))
+            a = std::wstring(base) + a.substr(38);
+        CoTaskMemFree(base);
+    }
+    return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+bool PromoteTrayIcon(UINT uid) {
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
+    HKEY root;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\NotifyIconSettings", 0, KEY_READ, &root) != ERROR_SUCCESS)
+        return false;
+    bool found = false;
+    wchar_t name[64];
+    for (DWORD i = 0;; ++i) {
+        DWORD len = ARRAYSIZE(name);
+        if (RegEnumKeyExW(root, i, name, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        HKEY k;
+        if (RegOpenKeyExW(root, name, 0, KEY_READ | KEY_SET_VALUE, &k) != ERROR_SUCCESS) continue;
+        DWORD id = 0, size = sizeof(id);
+        wchar_t path[MAX_PATH * 2] = {};
+        DWORD psize = sizeof(path) - sizeof(wchar_t);
+        if (RegGetValueW(k, nullptr, L"UID", RRF_RT_REG_DWORD, nullptr, &id, &size) == ERROR_SUCCESS && id == uid &&
+            RegGetValueW(k, nullptr, L"ExecutablePath", RRF_RT_REG_SZ, nullptr, path, &psize) == ERROR_SUCCESS &&
+            SamePath(path, exe)) {
+            DWORD one = 1;
+            RegSetValueExW(k, L"IsPromoted", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one));
+            found = true;
+        }
+        RegCloseKey(k);
+        if (found) break;
+    }
+    RegCloseKey(root);
+    return found;
+}
+
+// Explorer writes the key a moment after the icon is added, so this retries for a few seconds.
+void PromoteTrayIconSoon(UINT uid) {
+    g_promotePending.insert(uid);
+    g_promoteTries = 0;
+    SetTimer(g_hwnd, TIMER_TRAY_PROMOTE, 500, nullptr);
+}
+
+void PromoteTick() {
+    for (auto it = g_promotePending.begin(); it != g_promotePending.end();)
+        it = PromoteTrayIcon(*it) ? g_promotePending.erase(it) : std::next(it);
+    if (g_promotePending.empty() || ++g_promoteTries >= 20) {
+        g_promotePending.clear();
+        KillTimer(g_hwnd, TIMER_TRAY_PROMOTE);
+    }
+}
+
 void SetMicIcon(bool on) {
     g_micIcon = on;
     SaveBoolSetting(L"MicTrayIcon", on);
     UpdateMicWatch();
     RefreshMic();
+    if (on) PromoteTrayIconSoon(MIC_ICON_ID);
 }
 
 // Shows, updates or removes the volume mixer tray icon: the speaker glyph for the default playback device's
@@ -1189,6 +1258,7 @@ void SetMixerIcon(bool on) {
     if (on) app_volume::Subscribe(g_hwnd, WM_MIXER_STATE);
     else { app_volume::Unsubscribe(g_hwnd); WatchMixerWheel(false); }
     UpdateMixerIcon(true);
+    if (on) PromoteTrayIconSoon(MIXER_ICON_ID);
 }
 
 void SetMicInStrip(bool on) {
@@ -3396,6 +3466,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == TIMER_DEBOUNCE) { KillTimer(h, TIMER_DEBOUNCE); SetEvent(g_refreshEvt); }
             if (wp == TIMER_MIXER_HOVER && !CursorOnMixerIcon()) WatchMixerWheel(false);
+            if (wp == TIMER_TRAY_PROMOTE) PromoteTick();
             if (wp == TIMER_RESUME) {
                 KillTimer(h, TIMER_RESUME);
                 RequestMonitor(refresh_policy::Mode::Resume, std::move(g_awakeBeforeSleep));
