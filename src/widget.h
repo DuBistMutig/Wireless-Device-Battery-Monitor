@@ -120,6 +120,12 @@ struct MonitorOption {
 int FindMonitor(const std::vector<std::wstring>& ids, const std::wstring& choice);
 // The monitors other than the main one that have a horizontal taskbar (empty with one monitor).
 std::vector<MonitorOption> OtherMonitors();
+// Dragging a strip with the mouse and dropping it on a taskbar saves that spot (WidgetAlong): every strip then sits
+// as near to it as fits. Dropped on another monitor's taskbar, the strip moves to that monitor, and MonitorChoice()
+// changes (it is saved as WidgetMonitor). The menu's placement options call ClearDraggedSpot().
+void ClearDraggedSpot();
+bool HasDraggedSpot();
+const std::wstring& MonitorChoice();
 // Re-checks the taskbar layout and moves the widget if needed; call about once a second.
 // Returns false when the taskbar it was attached to is gone.
 bool Reposition();

@@ -138,6 +138,26 @@ int main() {
         CHECK(f.left == 1920 + 12 + (1920 - 24 - 400) / 2 && f.top == -188);
         CHECK(Same(FloatRect({ 0, 0, 300, 40 }, 400, 60, 12, 0, 0), { 0, 0, 400, 60 }));  // too small: no negative offset
     }
+    // Dropped where the user let go: the nearest free spot (PlaceNear), never over the tray, apps or widgets.
+    {
+        Taskbar t = Horizontal();
+        CHECK(PlaceNear(t, 500, 200, 48, 4, r) && Same(r, { 400, 1040, 600, 1088 }));      // free space: centred on the point
+        CHECK(PlaceNear(t, 950, 200, 48, 4, r) && Same(r, { 596, 1040, 796, 1088 }));      // on the apps: nearest gap (left)
+        CHECK(PlaceNear(t, 1080, 200, 48, 4, r) && Same(r, { 1104, 1040, 1304, 1088 }));   // nearer their right end
+        CHECK(PlaceNear(t, 1800, 200, 48, 4, r) && Same(r, { 1396, 1040, 1596, 1088 }));   // on the tray: packed before the battery strip
+        CHECK(PlaceNear(t, 0, 200, 48, 4, r) && Same(r, { 154, 1040, 354, 1088 }));        // on the Widgets button
+        CHECK(!PlaceNear(t, 500, 900, 48, 4, r));                                          // fits nowhere
+        Taskbar m = Rtl();
+        CHECK(PlaceNear(m, 1920 - 500, 200, 48, 4, r) && Same(r, { 1320, 1040, 1520, 1088 }));  // right-to-left: same screen point
+        CHECK(PlaceNear(m, 100, 200, 48, 4, r) && !Overlap(r, m.tray));
+        Taskbar v;
+        v.bar = { 0, 0, 64, 1080 };
+        v.vertical = true;
+        v.hasTray = true;
+        v.tray = { 0, 900, 64, 1080 };
+        CHECK(PlaceNear(v, 950, 120, 64, 4, r) && Same(r, { 0, 776, 64, 896 }));
+        CHECK(AlongFraction(t, 960) == 5000 && AlongCentre(t, 5000) == 960 && AlongFraction(t, -50) == 0 && AlongCentre(v, 10000) == 1080);
+    }
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

@@ -106,6 +106,7 @@ enum MenuId : UINT {
     ID_MONITOR_ALL = 300, ID_MONITOR_MAIN, ID_MONITOR_FIRST,  // "Show the widget on": ID_MONITOR_FIRST + 0..31
     ID_DEVICE_FIRST = 1000
 };
+constexpr UINT ID_DRAGGED_SPOT = 720;  // "Where you dragged it" in "Position on the taskbar" (already chosen)
 constexpr UINT ID_NOW_PLAYING = 800;  // "Show what is playing on the taskbar" (Display settings)
 constexpr UINT ID_NOW_PLAYING_FIRST = 0xD000;  // "Now Playing position": now_playing::kMenuIds ids
 constexpr UINT ID_DISPLAYFUSION = 340;  // "Also on DisplayFusion taskbars" (in "Show the widget on")
@@ -1825,24 +1826,29 @@ void SetMakeRoom(bool on) {
     widget::SetMakeRoom(on);
 }
 
+// Choosing a placement in the menu replaces the spot the widget was dragged to.
 void SetTaskbarOffset(int px) {
     SaveTaskbarOffset(px);
+    widget::ClearDraggedSpot();
     if (g_useWidget) widget::Reposition();
 }
 
 void SetWidgetPlace(widget::VerticalPlace p) {
     g_verticalPlace = p;
     SaveVerticalPlace(p);
+    widget::ClearDraggedSpot();
     widget::SetVerticalPlace(p);
 }
 
 void SetBeforeApps(bool on) {
+    if (on) widget::ClearDraggedSpot();
     g_beforeApps = on;
     SaveBeforeApps(on);
     widget::SetBeforeApps(on);
 }
 
 void SetAfterApps(bool on) {
+    if (on) widget::ClearDraggedSpot();
     g_afterApps = on;
     SaveAfterApps(on);
     widget::SetAfterApps(on);
@@ -1861,6 +1867,7 @@ void SetHeightOffset(int px) {
 }
 
 void SetFarLeft(bool on) {
+    if (on) widget::ClearDraggedSpot();
     g_farLeft = on;
     SaveFarLeft(on);
     widget::SetFarLeft(on);
@@ -2527,6 +2534,11 @@ void ShowMenu() {
         UINT f = MF_STRING | (g_wantWidget ? 0 : MF_GRAYED);
         const UINT count = ARRAYSIZE(POSITION_OFFSETS);
         const int current = LoadTaskbarOffset();
+        const bool dragged = widget::HasDraggedSpot();
+        if (dragged) {  // dropped somewhere with the mouse: the entries below put it back next to the tray
+            AppendMenuW(sub, f | MF_CHECKED, ID_DRAGGED_SPOT, T(L"Where you dragged it"));
+            AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        }
         UINT checked = ID_POSITION_FIRST + count;
         for (UINT i = 0; i < count; i++) {
             int px = POSITION_OFFSETS[i];
@@ -2540,8 +2552,9 @@ void ShowMenu() {
                                   ? TF(L"Custom ({px} px)...", { { L"px", std::to_wstring(current) } })
                                   : std::wstring(T(L"Custom..."));
         AppendMenuW(sub, f, ID_POSITION_FIRST + count, custom.c_str());
-        CheckMenuRadioItem(sub, ID_POSITION_FIRST, ID_POSITION_FIRST + count, checked, MF_BYCOMMAND);
+        if (!dragged) CheckMenuRadioItem(sub, ID_POSITION_FIRST, ID_POSITION_FIRST + count, checked, MF_BYCOMMAND);
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, T(L"Tip: drag the widget to move it to any taskbar"));
         AppendMenuW(sub, f | (g_makeRoom ? MF_CHECKED : 0), ID_MAKE_ROOM, T(L"Make room for other taskbar widgets"));
         AppendMenuW(display, MF_POPUP | (g_wantWidget ? 0 : MF_GRAYED), (UINT_PTR)sub, T(L"Position on the taskbar"));
     }
@@ -2587,6 +2600,7 @@ void ShowMenu() {
     // With more than one monitor: choose which taskbars show the widget (all, main only, or one monitor).
     auto monitors = widget::OtherMonitors();
     if (monitors.size() > 31) monitors.resize(31);
+    g_widgetMonitor = widget::MonitorChoice();  // dragging the widget to another monitor's taskbar changes it
     const bool displayFusion = g_displayFusionBars || widget::DisplayFusionRunning();
     if (!monitors.empty() || displayFusion) {
         HMENU sub = CreatePopupMenu();
