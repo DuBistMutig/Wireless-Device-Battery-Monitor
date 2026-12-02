@@ -70,11 +70,13 @@ constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
 constexpr UINT WM_MIC_STATE = WM_APP + 5;     // default microphone muted/unmuted; wParam 1: the device changed
 constexpr UINT WM_IDLE_DISCONNECTED = WM_APP + 6;  // lParam: new IdleNotice (a controller was disconnected)
-constexpr UINT WM_HSC_RESULT = WM_APP + 40;   // a headset setting finished; lParam: hsc::ApplyResult* (deleted here)
+constexpr UINT WM_MIXER_STATE = WM_APP + 7;  // from app_volume: the master volume (or the device) changed
+constexpr UINT WM_HSC_RESULT = WM_APP + 40;  // a headset setting finished; lParam: hsc::ApplyResult* (deleted here)
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
 constexpr UINT_PTR TIMER_RESUME = 4;
+constexpr UINT_PTR TIMER_MIXER_HOVER = 5;  // while the mouse is over the mixer tray icon: has it left?
 constexpr GUID kConsoleDisplayStateGuid = {
     0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 }
 };
@@ -91,6 +93,7 @@ constexpr int MAX_HOTKEYS = 64;
 static_assert(hotkeys::kAlt == MOD_ALT && hotkeys::kCtrl == MOD_CONTROL && hotkeys::kShift == MOD_SHIFT && hotkeys::kWin == MOD_WIN,
               "hotkey_model.h modifier bits match RegisterHotKey");
 constexpr UINT MIC_ICON_ID = 3;  // tray icon showing whether the default microphone is muted
+constexpr UINT MIXER_ICON_ID = 4;  // tray icon with the master volume; click: the "App volumes" mixer
 
 enum MenuId : UINT {
     ID_REFRESH = 100, ID_AUTOSTART, ID_HIDE_LAST_KNOWN, ID_WIDGET_BACKGROUND, ID_EXIT, ID_MODE_WIDGET, ID_MODE_TRAY, ID_SUPPORT, ID_REPORT,
@@ -126,6 +129,7 @@ enum DeviceCmd : UINT {
 constexpr UINT ID_INSTALL_OTHER = 850;   // "Install another version..."
 constexpr UINT ID_HEADSET_CONTROLS = 860;  // "Headset controls (HeadsetControl)", off by default
 constexpr UINT ID_APP_VOLUMES = 820;       // "App volumes..."
+constexpr UINT ID_MIXER_ICON = 821;        // "Show a volume mixer icon in the tray"
 // A headset's "Headset settings": ID_HSC_FIRST + device index * kSlotCount + headset_settings slot (first 64 devices).
 constexpr UINT ID_HSC_FIRST = 0xE000, HSC_MAX_DEVICES = 64;
 constexpr UINT ID_FORGET_FIRST = 900;    // "Forget a device": ID_FORGET_FIRST + 0..98
@@ -173,6 +177,14 @@ bool g_headsetControls = false;  // "Headset controls (HeadsetControl)": per-hea
 bool g_micIcon = false;       // tray icon with the default microphone's state, click to mute (menu option, off by default)
 bool g_micIconAdded = false;
 HICON g_micIconHandle = nullptr;
+bool g_mixerIcon = false;     // tray icon with the master volume that opens the "App volumes" mixer (menu option, off by default)
+bool g_mixerIconAdded = false;
+HICON g_mixerIconHandle = nullptr;
+int g_mixerIconState = INT_MIN;  // app_volume::TrayIconState last drawn (INT_MIN: nothing yet)
+std::wstring g_mixerIconDevice;  // and the device named in its tooltip
+bool g_mixerWheelWatch = false;  // raw mouse input registered while the mouse is over the icon (for the wheel)
+int g_mixerWheelRemainder = 0, g_mixerWheelPct = 0;
+ULONGLONG g_mixerWheelTick = 0;  // the last wheel step: until the snapshot catches up, steps add to g_mixerWheelPct
 bool g_micInStrip = false;    // the microphone's state as one more item in the taskbar strip (menu option, off by default)
 int g_micState = -1;          // default microphone: 1 muted, 0 on, -1 none; kept current while the icon or the item is on
 bool g_shortRuntimeAlert = true;  // "charge today" notification when the time-to-empty is under 12 h (menu option)
@@ -1096,6 +1108,89 @@ void SetMicIcon(bool on) {
     RefreshMic();
 }
 
+// Shows, updates or removes the volume mixer tray icon: the speaker glyph for the default playback device's
+// volume with a level bar, crossed out and red while muted, dimmed without a device. A click opens the
+// "App volumes" mixer, the wheel over it changes the master volume, a middle click mutes. `force` redraws it
+// although the volume is the same (theme, language, Explorer restarted).
+void UpdateMixerIcon(bool force = false) {
+    if (!g_mixerIcon) {
+        if (g_mixerIconAdded) { TrayDelete(MIXER_ICON_ID); g_mixerIconAdded = false; }
+        if (g_mixerIconHandle) { DestroyIcon(g_mixerIconHandle); g_mixerIconHandle = nullptr; }
+        g_mixerIconState = INT_MIN;
+        return;
+    }
+    app_volume::Snapshot s = app_volume::Get();
+    int state = s.ready ? app_volume::TrayIconState(s.masterPresent, s.masterVolume, s.masterMuted) : INT_MAX;  // MAX: not read yet
+    if (!force && g_mixerIconAdded && state == g_mixerIconState && s.deviceName == g_mixerIconDevice) return;
+    const Rgb red{ 232, 32, 48 };
+    HICON icon;
+    std::wstring tip;
+    if (state == INT_MAX) {
+        icon = RenderIcon(std::wstring(1, (wchar_t)0xE767), -1, Foreground(), Foreground(), false, true);  // Volume
+        tip = T(L"Volume mixer");
+    } else if (state == app_volume::kNoDevice) {
+        icon = RenderIcon(std::wstring(1, (wchar_t)0xE767), -1, Foreground(), Foreground(), true, true);
+        tip = T(L"No playback device found");
+    } else {
+        bool muted = state == app_volume::kMuted;
+        int pct = app_volume::ToPercent(s.masterVolume);
+        icon = RenderIcon(std::wstring(1, app_volume::LevelGlyph(pct, muted)), muted ? -1 : pct, muted ? red : Foreground(),
+                          Foreground(), false, true);
+        std::wstring name = s.deviceName.empty() ? std::wstring(T(L"Volume")) : s.deviceName;
+        if (muted) tip = TF(L"{app}: muted", { { L"app", name } });
+        else if (s.deviceName.empty()) tip = name + L": " + std::to_wstring(pct) + L"%";
+        else tip = TF(L"{app} volume: {percent}%", { { L"app", name }, { L"percent", std::to_wstring(pct) } });
+        tip += L"\n";
+        tip += T(L"Click for app volumes, scroll to change the volume");
+    }
+    g_mixerIconAdded = TrayShow(g_mixerIconAdded, MIXER_ICON_ID, icon, tip);
+    if (g_mixerIconHandle) DestroyIcon(g_mixerIconHandle);
+    g_mixerIconHandle = icon;
+    g_mixerIconState = state;
+    g_mixerIconDevice = s.deviceName;
+}
+
+bool CursorOnMixerIcon() {
+    NOTIFYICONIDENTIFIER id{ sizeof(id) };
+    id.hWnd = g_hwnd;
+    id.uID = MIXER_ICON_ID;
+    RECT r;
+    POINT p;
+    return g_mixerIconAdded && SUCCEEDED(Shell_NotifyIconGetRect(&id, &r)) && GetCursorPos(&p) && PtInRect(&r, p);
+}
+
+// Tray icons get no wheel messages, so while the mouse is over the mixer icon the mouse's raw input comes
+// here too (WM_INPUT) and wheel turns change the master volume; a timer notices when the mouse leaves.
+void WatchMixerWheel(bool on) {
+    if (on == g_mixerWheelWatch) return;
+    RAWINPUTDEVICE d{ 0x01, 0x02, on ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, on ? g_hwnd : nullptr };  // generic desktop: mouse
+    if (!RegisterRawInputDevices(&d, 1, sizeof(d))) return;
+    g_mixerWheelWatch = on;
+    if (on) SetTimer(g_hwnd, TIMER_MIXER_HOVER, 250, nullptr);
+    else KillTimer(g_hwnd, TIMER_MIXER_HOVER);
+}
+
+void MixerWheel(int delta) {
+    app_volume::Snapshot s = app_volume::Get();
+    if (!s.ready || !s.masterPresent) return;
+    ULONGLONG now = GetTickCount64();
+    int base = now - g_mixerWheelTick < 1000 ? g_mixerWheelPct : app_volume::ToPercent(s.masterVolume);
+    if (now - g_mixerWheelTick >= 1000) g_mixerWheelRemainder = 0;
+    int pct = app_volume::ApplyWheel(base, delta, g_mixerWheelRemainder);
+    g_mixerWheelTick = now;
+    g_mixerWheelPct = pct;
+    if (pct != base) app_volume::SetMasterVolume(app_volume::ToScalar(pct));
+    if (s.masterMuted && pct > base) app_volume::SetMasterMute(false);  // turning it up unmutes, like Windows' volume keys
+}
+
+void SetMixerIcon(bool on) {
+    g_mixerIcon = on;
+    SaveBoolSetting(L"MixerTrayIcon", on);
+    if (on) app_volume::Subscribe(g_hwnd, WM_MIXER_STATE);
+    else { app_volume::Unsubscribe(g_hwnd); WatchMixerWheel(false); }
+    UpdateMixerIcon(true);
+}
+
 void SetMicInStrip(bool on) {
     g_micInStrip = on;
     SaveBoolSetting(L"MicInWidget", on);
@@ -1788,6 +1883,7 @@ void RedrawAll() {
     for (auto& [k, e] : g_entries) { e.iconSig.clear(); ApplyEntry(e); }
     UpdatePlaceholder();
     UpdateMicIcon();  // follows the taskbar theme and the language
+    UpdateMixerIcon(true);
 }
 
 void SetLanguage(const std::wstring& code) {
@@ -2708,6 +2804,7 @@ void ShowMenu() {
     }
     AppendMenuW(m, MF_STRING | (g_headsetControls ? MF_CHECKED : 0), ID_HEADSET_CONTROLS, T(L"Headset controls (HeadsetControl)"));
     AppendMenuW(m, MF_STRING, ID_APP_VOLUMES, T(L"App volumes..."));
+    AppendMenuW(m, MF_STRING | (g_mixerIcon ? MF_CHECKED : 0), ID_MIXER_ICON, T(L"Show a volume mixer icon in the tray"));
     AppendMenuW(m, MF_STRING, ID_SHORTCUTS, T(L"Keyboard shortcuts..."));
     AppendMenuW(m, MF_STRING, ID_DASHBOARD, T(L"Device dashboard..."));
     AppendMenuW(m, MF_STRING, ID_REFRESH, T(L"Refresh now"));
@@ -2784,6 +2881,7 @@ void ShowMenu() {
         case ID_HOTKEY_DEAFEN: ToggleMuteShortcut(hotkeys::Action::Deafen); break;
         case ID_SHORTCUTS: OpenShortcuts(); break;
         case ID_APP_VOLUMES: volume_popup::ToggleMixer(g_inst); break;
+        case ID_MIXER_ICON: SetMixerIcon(!g_mixerIcon); break;
         case ID_SWITCH_OUTPUT: if (int i = FirstBinding(hotkeys::Action::SwitchOutput); i >= 0) SwitchDevice(g_bindings[i]); break;
         case ID_MIC_ICON: SetMicIcon(!g_micIcon); break;
         case ID_HEADSET_CONTROLS: g_headsetControls = !g_headsetControls; SaveBoolSetting(L"HeadsetControls", g_headsetControls); break;
@@ -3161,6 +3259,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         Reconcile();
         g_micIconAdded = false;
         UpdateMicIcon();
+        g_mixerIconAdded = false;
+        UpdateMixerIcon(true);
         return 0;
     }
     switch (msg) {
@@ -3186,6 +3286,18 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 audio_mute::Toggle(audio_mute::Flow::Capture);
                 RefreshMic();
                 return 0;
+            }
+            if (HIWORD(lp) == MIXER_ICON_ID) {
+                switch (LOWORD(lp)) {
+                    case NIN_SELECT:
+                    case NIN_KEYSELECT: volume_popup::ToggleMixerFromTray(g_inst); return 0;
+                    case WM_MOUSEMOVE: WatchMixerWheel(true); return 0;
+                    case WM_MBUTTONUP: {
+                        app_volume::Snapshot s = app_volume::Get();
+                        if (s.ready && s.masterPresent) app_volume::SetMasterMute(!s.masterMuted);
+                        return 0;
+                    }
+                }
             }
             switch (LOWORD(lp)) {
                 case WM_CONTEXTMENU:
@@ -3264,6 +3376,17 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp) audio_mute::Rebind();
             RefreshMic();
             return 0;
+        case WM_MIXER_STATE:
+            UpdateMixerIcon();
+            return 0;
+        case WM_INPUT: {
+            RAWINPUT ri;
+            UINT size = sizeof(ri);
+            if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+                ri.header.dwType == RIM_TYPEMOUSE && (ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) && CursorOnMixerIcon())
+                MixerWheel((short)ri.data.mouse.usButtonData);
+            return DefWindowProcW(h, msg, wp, lp);
+        }
         case WM_HOTKEY:
             OnHotkey((int)wp);
             return 0;
@@ -3272,6 +3395,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TIMER:
             if (wp == TIMER_DEBOUNCE) { KillTimer(h, TIMER_DEBOUNCE); SetEvent(g_refreshEvt); }
+            if (wp == TIMER_MIXER_HOVER && !CursorOnMixerIcon()) WatchMixerWheel(false);
             if (wp == TIMER_RESUME) {
                 KillTimer(h, TIMER_RESUME);
                 RequestMonitor(refresh_policy::Mode::Resume, std::move(g_awakeBeforeSleep));
@@ -3298,6 +3422,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             DropHotkeys();
             audio_mute::Unwatch();
             if (g_micIconAdded) { TrayDelete(MIC_ICON_ID); g_micIconAdded = false; }
+            WatchMixerWheel(false);
+            app_volume::Unsubscribe(h);
+            if (g_mixerIconAdded) { TrayDelete(MIXER_ICON_ID); g_mixerIconAdded = false; }
             updates::Shutdown();
             KillTimer(h, TIMER_DEBOUNCE);
             KillTimer(h, TIMER_RESUME);
@@ -3658,6 +3785,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (LoadBoolSetting(L"NowPlayingPanel", false)) now_playing::Enable(inst, g_lightTaskbar, false);
     volume_popup::SetLightTheme(g_lightTaskbar);
     app_volume::Init();
+    g_mixerIcon = LoadBoolSetting(L"MixerTrayIcon", false);
+    if (g_mixerIcon) app_volume::Subscribe(g_hwnd, WM_MIXER_STATE);
+    UpdateMixerIcon(true);
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (!g_demo) {

@@ -124,6 +124,19 @@ int main() {
         assert(RememberKey(a) == L"chrome");
     }
 
+    {  // the mixer tray icon: glyph and redraw state
+        assert(LevelGlyph(80, true) == 0xE74F && LevelGlyph(0, true) == 0xE74F);
+        assert(LevelGlyph(0, false) == 0xE992 && LevelGlyph(-5, false) == 0xE992);
+        assert(LevelGlyph(1, false) == 0xE993 && LevelGlyph(33, false) == 0xE993);
+        assert(LevelGlyph(34, false) == 0xE994 && LevelGlyph(66, false) == 0xE994);
+        assert(LevelGlyph(67, false) == 0xE995 && LevelGlyph(100, false) == 0xE995);
+        assert(TrayIconState(false, 0.5f, false) == kNoDevice && TrayIconState(false, 0.5f, true) == kNoDevice);
+        assert(TrayIconState(true, 0.5f, true) == kMuted);
+        assert(TrayIconState(true, 0.5f, false) == 50 && TrayIconState(true, 0.0f, false) == 0);
+        assert(TrayIconState(true, 1.0f, false) == 100);
+        assert(TrayIconState(true, 0.504f, false) == TrayIconState(true, 0.496f, false));  // same percent: no redraw
+    }
+
     std::printf("app_volume_test: all passed\n");
     return 0;
 }

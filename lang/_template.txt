@@ -507,6 +507,8 @@ Could not change {setting} on {name}: {error} =
 
 # App volumes (per-app volume mixer)
 App volumes... = 
+Show a volume mixer icon in the tray = 
+Click for app volumes, scroll to change the volume = 
 App volumes = 
 Open app volumes = 
 Volume = 

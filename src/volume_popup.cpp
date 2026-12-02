@@ -345,11 +345,7 @@ void FlipMute(const Row& r) {
     else app_volume::SetMute(r.key, m);
 }
 
-wchar_t LevelGlyph(int pct, bool muted) {
-    if (muted) return 0xE74F;  // Mute
-    if (pct == 0) return 0xE992;  // Volume0
-    return pct < 34 ? 0xE993 : pct < 67 ? 0xE994 : 0xE995;  // Volume1..3
-}
+using app_volume::LevelGlyph;
 
 void Render();
 
@@ -816,6 +812,13 @@ void SetLightTheme(bool light) {
 
 void ToggleMixer(HINSTANCE inst) {
     if (IsOpen() && !g_single) { Close(); return; }
+    Open(inst, false, L"", RECT{});
+}
+
+void ToggleMixerFromTray(HINSTANCE inst) {
+    if (IsOpen() && !g_single) { Close(); return; }
+    // The click on the tray icon took the focus away and closed the mixer a moment ago: leave it closed.
+    if (!IsOpen() && !g_closedSingle && GetTickCount64() - g_closedAt < 400) return;
     Open(inst, false, L"", RECT{});
 }
 
