@@ -158,6 +158,29 @@ int main() {
         CHECK(PlaceNear(v, 950, 120, 64, 4, r) && Same(r, { 0, 776, 64, 896 }));
         CHECK(AlongFraction(t, 960) == 5000 && AlongCentre(t, 5000) == 960 && AlongFraction(t, -50) == 0 && AlongCentre(v, 10000) == 1080);
     }
+    // A strip dropped on the other one (battery strip on Now Playing): it snaps beside it, and placed again later
+    // without it (the battery strip ignores Now Playing) from the saved fraction, it still leaves Now Playing its gap.
+    {
+        Taskbar t = Horizontal();
+        t.others.erase(t.others.begin());  // no battery strip: it is the one being dropped
+        const Rect np{ 400, 1040, 700, 1088 };
+        const int npGap = 4;
+        for (int drop : { 420, 550, 560, 690, 380, 720 }) {
+            int c = 0;
+            CHECK(DropCentre(t, { np }, npGap + 3, drop, 101, 48, 2, c));
+            Rect r;
+            CHECK(PlaceNear(t, AlongCentre(t, AlongFraction(t, c)), 101, 48, 2, r));
+            CHECK(r.right + npGap <= np.left || r.left >= np.right + npGap);
+            // Now Playing, placed around it, keeps its own spot: nothing moves after the drop.
+            Taskbar withBattery = t;
+            withBattery.others.push_back(r);
+            Rect again;
+            CHECK(PlaceNear(withBattery, (np.left + np.right) / 2, 300, 48, npGap, again) && Same(again, np));
+        }
+        int c = 0;
+        CHECK(DropCentre(t, {}, 0, 950, 200, 48, 4, c) && c == 696);  // on the apps: the nearest free spot's centre
+        CHECK(!DropCentre(t, { { 154, 1040, 796, 1088 } }, 0, 500, 200, 48, 4, c) || c > 1100);
+    }
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

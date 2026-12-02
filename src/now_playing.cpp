@@ -749,7 +749,18 @@ void DropOnTaskbar(const Strip& s, HWND bar, POINT c) {
     // The grabbed point stays under the mouse; moved between a horizontal and a vertical shape, it centres on it.
     const bool fromColumn = s.layout.shape == Shape::Column;
     const int len = fromColumn ? s.layout.h : s.layout.w, along = t.vertical ? c.y : c.x;
-    const int centre = t.vertical == fromColumn ? along + (int)std::lround((0.5 - g_grabFrac) * len) : along;
+    int centre = t.vertical == fromColumn ? along + (int)std::lround((0.5 - g_grabFrac) * len) : along;
+    // Save the spot it snaps to (beside the battery strip when dropped on it), not the raw drop point: it then stays
+    // there, instead of jumping onto the drop point whenever the battery strip moves or changes size.
+    strip_place::Taskbar bars;
+    RECT client{};
+    if (widget::ReadTaskbar(bar, bars) && GetClientRect(bar, &client)) {
+        const int dpi = WindowDpi(bar);
+        Layout L = MakeLayout(t.vertical ? Shape::Column : Shape::Row, dpi, t.vertical ? client.right : client.bottom, !g_snap.active);
+        int snapped = 0;
+        if (strip_place::DropCentre(bars, {}, 0, centre, t.vertical ? L.h : L.w, t.vertical ? L.w : L.h, MulDiv(4, dpi, 96), snapped))
+            centre = snapped;
+    }
     g_set.along = strip_place::AlongFraction(t, centre);
     WriteDword(L"NowPlayingAlong", g_set.along);
     g_set.mode = kDragged;
