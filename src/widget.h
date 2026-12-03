@@ -129,6 +129,10 @@ bool Reposition();
 // notification area / clock, the taskbar apps (Windows 11, from the UI Automation lookup thread), and what must
 // stay uncovered: the battery strip, the Widgets button, News and Interests, and other apps' widgets while "Make
 // room for other taskbar widgets" is on. Never blocks; false when the taskbar is gone or hidden.
+// True when a window of another process sits above `w` among its siblings. BatteryHub's own windows on the same
+// taskbar (the battery strip and the Now Playing strip) never count, or each would keep raising itself over the
+// other and both would flicker.
+bool CoveredByOthers(HWND w);
 bool ReadTaskbar(HWND bar, strip_place::Taskbar& out);
 // Taskbars the lookup thread measures for ReadTaskbar() (besides the battery strip's own); empty to stop.
 void MeasureTaskbars(const std::vector<HWND>& bars);

@@ -488,7 +488,7 @@ void Move(Strip& s, int x, int y) {
     const int w = s.layout.w, h = s.layout.h;
     RECT want{ x, y, x + w, y + h };
     // Above the taskbar's own content (sibling windows); the floating strip stays topmost.
-    bool covered = s.bar && GetWindow(s.wnd, GW_HWNDPREV) != nullptr;
+    bool covered = s.bar && widget::CoveredByOthers(s.wnd);
     if (!covered && IsWindowVisible(s.wnd) && EqualRect(&want, &s.placed)) return;
     SetWindowPos(s.wnd, s.bar ? HWND_TOP : HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     s.placed = want;

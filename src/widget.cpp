@@ -1351,7 +1351,7 @@ void PositionMirror(Mirror& m) {
         POINT p{ left + length, bar.top };
         ScreenToClient(m.bar, &p);
         int along = p.x;
-        bool covered = GetWindow(m.wnd, GW_HWNDPREV) != nullptr;
+        bool covered = widget::CoveredByOthers(m.wnd);
         if (!covered && Shown(m.wnd) && along == m.lastLeft) return;
         m.lastLeft = along;
         SetWindowPos(m.wnd, HWND_TOP, p.x, 0, m.size.cx, m.size.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -1409,7 +1409,7 @@ void PositionMirror(Mirror& m) {
     POINT p = v ? POINT{ bar.left, left } : POINT{ left, bar.top };
     ScreenToClient(m.bar, &p);
     int along = v ? p.y : p.x;
-    bool covered = GetWindow(m.wnd, GW_HWNDPREV) != nullptr;
+    bool covered = widget::CoveredByOthers(m.wnd);
     if (!covered && Shown(m.wnd) && along == m.lastLeft) return;
     m.lastLeft = along;
     RECT client{};
@@ -2622,7 +2622,7 @@ bool Reposition() {
             if (tl.y < top && tl.y + (rr.bottom - rr.top) > top)
                 MoveWindow(g_rebar, tl.x, tl.y, rr.right - rr.left, top - tl.y, TRUE);
         }
-        bool covered = GetWindow(g_wnd, GW_HWNDPREV) != nullptr;
+        bool covered = CoveredByOthers(g_wnd);
         if (!covered && Shown(g_wnd) && EqualRect(&tr, &g_lastTray) && EqualRect(&bar, &g_lastBar) &&
             g_lastW == g_size.cy && g_lastLeft == top)
             return true;
@@ -2719,7 +2719,7 @@ bool Reposition() {
     }
 
     // Keep us above the taskbar's own content (our sibling windows).
-    bool covered = GetWindow(g_wnd, GW_HWNDPREV) != nullptr;
+    bool covered = CoveredByOthers(g_wnd);
     if (!covered && Shown(g_wnd) && EqualRect(&tr, &g_lastTray) && EqualRect(&bar, &g_lastBar) &&
         EqualRect(&wb, &g_lastWidgets) && g_lastW == g_size.cx && g_lastLeft == left)
         return true;
@@ -2741,6 +2741,16 @@ void MeasureTaskbars(const std::vector<HWND>& bars) {
     ReleaseSRWLockExclusive(&g_wbLock);
     if (!bars.empty()) StartLookupThread();
     if (changed && g_wbWake) SetEvent(g_wbWake);  // measure the new taskbars now, not in a few seconds
+}
+
+bool CoveredByOthers(HWND w) {
+    const DWORD self = GetCurrentProcessId();
+    for (HWND above = GetWindow(w, GW_HWNDPREV); above; above = GetWindow(above, GW_HWNDPREV)) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(above, &pid);
+        if (pid != self) return true;
+    }
+    return false;
 }
 
 bool ReadTaskbar(HWND bar, strip_place::Taskbar& out) {

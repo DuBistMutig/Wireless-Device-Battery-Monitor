@@ -249,7 +249,8 @@ std::wstring WindowsBuild() {
 
 // The short technical summary that goes into the request's notes (the API allows 500 characters).
 std::wstring TechSummary(const Candidate* c) {
-    std::wstring s = L"[Sent from the BatteryHub app, Windows build " + WindowsBuild() + L"] ";
+    std::wstring s = std::wstring(L"[Sent from the BatteryHub app ") + appversion::wide + (appversion::official ? L"" : L" (dev build)") +
+                    L", Windows build " + WindowsBuild() + L"] ";
     if (!c) return s + L"Device not in the app's list.";
     wchar_t ids[16];
     swprintf(ids, 16, L"%04X:%04X", c->vid, c->pid);
@@ -468,6 +469,9 @@ Request CurrentRequest() {
     r.type = kTypes[t >= 0 && t < 5 ? t : 4];
     std::wstring notes = Text(IDC_NOTES);
     std::wstring tech = TechSummary(Selected());
+    // Shorten the user's note rather than the summary, so the app version and IDs always arrive.
+    if (!notes.empty() && notes.size() + 1 + tech.size() > 500)
+        notes = tech.size() + 4 < 500 ? notes.substr(0, 500 - 4 - tech.size()) + L"..." : L"";
     r.notes = notes.empty() ? tech : notes + L"\n" + tech;
     if (r.notes.size() > 500) r.notes = r.notes.substr(0, 497) + L"...";
     return r;
