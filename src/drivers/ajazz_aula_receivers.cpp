@@ -84,6 +84,69 @@ void PollSonixFefc(PollContext& ctx) {
     }
 }
 
+// AULA F99 MAX on the shared 05AC:024F 2.4 GHz dongle. The receiver id is the same as the SONiX keyboards in
+// sonix.cpp, but this keyboard answers a different AULA HUB query and ignores the SONiX `20 01` request, which
+// made it show "no battery info". Protocol from MyFinder (github.com/wushuai0802/myfinder-device-battery, issue
+// #1158, captured on an F99 MAX: product string "F99 MAX Dongle", interface 3, 33-byte reports, firmware reports
+// itself as 0C45:800A). Vendor collection FF60:0061, 33-byte reports (report ID 0 + 32 bytes), two exchanges:
+//   request  00 AA 10 18 00 00 00 00 ...            reply 55 10 18 00 ... 45 0C 0A 80 ... LL CH ...
+//   request  00 AA 10 18 18 00 00 01 ...            reply 55 10 18 18 18 00 00 01 ...
+// LL = byte 25 of the 32-byte payload (1..100), CH = byte 26 (1 = charging). The identity bytes 45 0C 0A 80 tell
+// this firmware apart from a SONiX reply. The second exchange carries no battery data but is part of the query.
+// 2.4 GHz only. Runs before PollSonix, which shares the vendor id, and only for the exact F99 MAX product string
+// so the other dongles on 05AC:024F (AJAZZ AK820 MAX, AULA F108 Pro, EPOMAKER EA75) keep the SONiX driver.
+namespace {
+
+bool QueryAulaF99Max(HidDev& d, int& level, bool& charging) {
+    bool gotBattery = AskHid(d, HidFrame({ 0x00, 0xAA, 0x10, 0x18, 0x00, 0x00, 0x00, 0x00 }, 33), 750,
+                            [&](const std::vector<BYTE>& r) {
+                                if (r.size() != 32 || r[0] != 0x55 || r[1] != 0x10 || r[2] != 0x18 || r[3] != 0x00) return false;
+                                if (r[12] != 0x45 || r[13] != 0x0C || r[14] != 0x0A || r[15] != 0x80) return false;
+                                if (r[25] < 1 || r[25] > 100 || r[26] > 1) return false;
+                                level = r[25];
+                                charging = r[26] == 1;
+                                return true;
+                            });
+    if (!gotBattery) return false;
+    return AskHid(d, HidFrame({ 0x00, 0xAA, 0x10, 0x18, 0x18, 0x00, 0x00, 0x01 }, 33), 750,
+                  [](const std::vector<BYTE>& r) {
+                      return r.size() == 32 && r[0] == 0x55 && r[1] == 0x10 && r[2] == 0x18 && r[3] == 0x18 &&
+                             r[4] == 0x00 && r[5] == 0x00 && r[6] == 0x01;
+                  });
+}
+
+}  // namespace
+
+void PollAulaF99Max(PollContext& ctx) {
+    constexpr USHORT kVid = 0x05AC, kPid = 0x024F;
+    if (ctx.IsClaimed(kVid, kPid)) return;
+    auto colls = ctx.Find(kVid, kPid, [](const HidColl& c) {
+        return c.iface == 3 && c.page() == 0xFF60 && c.usage() == 0x0061 && c.inLen() == 33 && c.outLen() == 33;
+    });
+    for (const HidColl* c : colls) {
+        std::wstring product = HidProduct(*c), lower = product;
+        for (auto& ch : lower) ch = (wchar_t)towlower(ch);
+        if (lower != L"f99 max dongle") continue;
+        HidDev d;
+        if (!d.Open(*c)) continue;
+        int level = -1;
+        bool charging = false;
+        // The keyboard only answers while it is awake on 2.4 GHz; the first request can go unanswered
+        // while the link wakes up, so the whole two-frame exchange is retried once.
+        if (!QueryAulaF99Max(d, level, charging) && !QueryAulaF99Max(d, level, charging)) continue;
+        DeviceStatus s;
+        s.key = L"aula-f99max:" + Hex4(kVid) + L":" + Hex4(kPid);
+        s.name = L"AULA F99 MAX";
+        s.kind = DeviceKind::Keyboard;
+        s.via = L"2.4 GHz receiver";
+        s.percent = level;
+        s.charging = charging;
+        s.graceSec = 1800;
+        ctx.Add(s, kVid, kPid);
+        return;
+    }
+}
+
 // VGN Dragonfly Turbo mice on their 2.4 GHz receivers (VID 391D, VGN HUB's "kc2" family). Protocol from MyFinder
 // (github.com/wushuai0802/myfinder-device-battery, engine/providers/vgn_kc2.py, from VGN HUB's driver), as ported in
 // VGN HUB. Vendor collection FFC1:0001, numbered 64-byte reports:

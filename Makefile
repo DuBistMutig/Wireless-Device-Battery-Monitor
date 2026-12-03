@@ -180,6 +180,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/hyperx_cloud_flight_s_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/aula_sc580_test.cpp src/drivers/aula.cpp -o build/aula_sc580_test.exe
 	./build/aula_sc580_test.exe
+	$(CXX) $(CXXFLAGS) tests/aula_f99max_driver_test.cpp src/drivers/ajazz_aula_receivers.cpp -o build/aula_f99max_driver_test.exe
+	./build/aula_f99max_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/hyperx_stinger_driver_test.cpp src/drivers/hyperx.cpp -o build/hyperx_stinger_driver_test.exe
 	./build/hyperx_stinger_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/hyperx_stinger2_driver_test.cpp src/drivers/hyperx.cpp -o build/hyperx_stinger2_driver_test.exe

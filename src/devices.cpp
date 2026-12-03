@@ -89,6 +89,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollRongyuan(ctx);
     PollVgnTurbo(ctx);   // VGN Dragonfly Turbo (391D kc2), before the VGN client
     PollVgnClient(ctx);  // VGN: after the drivers that already claim VGN ids (320F ATK keyboards, 3554 Kysona/AULA, 3151 Rongyuan)
+    PollAulaF99Max(ctx);  // before SONiX: the F99 MAX shares 05AC:024F but answers a different query
     PollSonix(ctx);
     PollSonixFefc(ctx);
     PollAjazzAj200p(ctx);
