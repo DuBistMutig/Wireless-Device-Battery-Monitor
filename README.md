@@ -37,7 +37,7 @@ Battery levels of your wireless mouse, headset, keyboard and controller, right o
 - **Transparent taskbar themes** (e.g. Windhawk's Taskbar Styler): turn on *Background behind taskbar text* in the menu to keep the text readable over the wallpaper.
 - **Several monitors:** the widget shows on every monitor's taskbar, next to its clock, so it stays visible while a game runs fullscreen. *Position on the taskbar → Show the widget on* in *Display settings* picks *All monitors*, *Main monitor only*, or one display (e.g. only *Display 3*).
 - **More display options:** *Battery style* in *Display settings* picks *Icon*, *Icon (compact, percentage)* (each icon over its level, to save width), *Icon (compact, bar)* (each icon over its level bar only, no number), *Ring* (the device icon inside a ring that fills with the charge), *Tray (device icon)* or *Tray (battery percentage)* (tray icons, below); every level has a thin bar under it (blue while charging, red when low); *Brand colors* shows known brands in their color (Razer green, HyperX red, ...); two devices of the same kind get a tiny caption so they can be told apart; left and right taskbars get a column of devices.
-- **Languages:** English, العربية, Deutsch, Español, فارسی, Français, עברית, 日本語, 한국어, Magyar, Polski, Português (Brasil), Русский, Svenska, Tiếng Việt, ภาษาไทย, Türkçe, Українська, 简体中文 and 繁體中文. The app follows the Windows display language; *Language* in the menu picks another one. See [Translations](#translations) to add or improve a language.
+- **Languages:** English, العربية, Deutsch, Español, فارسی, Français, עברית, 日本語, 한국어, Magyar, O'zbekcha, Polski, Português (Brasil), Русский, Svenska, Tiếng Việt, ภาษาไทย, Türkçe, Українська, 简体中文 and 繁體中文. The app follows the Windows display language; *Language* in the menu picks another one. See [Translations](#translations) to add or improve a language.
 - **Brand colors:** devices of 15 known brands get their maker's color, with a soft glow and a thin level bar under the
   percentage: Razer green, Logitech blue, SteelSeries orange, Corsair yellow, HyperX / ROG / ZOWIE red, PlayStation,
   Xbox, Samsung, Apple, Jabra, JBL, Cooler Master and Steam. Each color has a dark- and a light-taskbar shade. The brand
@@ -393,10 +393,14 @@ The official repository's version tags build with `CHANNEL=stable`; local builds
 `BatteryHub.exe` on its own also works. Without `headsetcontrol.exe` next to it (or on `PATH`) you
 just lose the extra headsets.
 
-## Linux (experimental)
+## Linux
 
-A Linux build sits alongside the Windows app. It uses the same vendor drivers with a hidraw-based
-HID backend and a GTK4 StatusNotifierItem tray icon; the Windows code path is unchanged.
+A Linux build sits alongside the Windows app. It runs the same vendor drivers, in the same order, with a
+hidraw-based HID backend and a GTK4 StatusNotifierItem tray icon; the Windows code path is unchanged.
+On top of the vendor drivers it reads ATK RS7 / N9 mice over `/dev/ttyACM*`, Samsung Galaxy Buds and
+Nothing Ear / CMF Buds over Bluetooth RFCOMM, and falls back to `/sys/class/power_supply`, UPower,
+BlueZ and standard HID battery reports for everything else. The tray menu has the battery history
+viewer, renaming, per-device alerts, the check interval, brand colors and the language choice.
 All Linux-only files are in `linux/` and `src/linux/`, and `build-linux.sh` builds it (Windows keeps using `build.bat`).
 
 | | Fedora | Ubuntu / Debian |
@@ -404,17 +408,19 @@ All Linux-only files are in `linux/` and `src/linux/`, and `build-linux.sh` buil
 | Compiler & make | `sudo dnf install gcc-c++ make` | `sudo apt install g++ make` |
 | GTK4 + Cairo | `sudo dnf install gtk4-devel cairo-devel` | `sudo apt install libgtk-4-dev libcairo2-dev` |
 
-No extra HID library is needed (hidraw is used directly).
+No extra HID or Bluetooth library is needed (hidraw and `AF_BLUETOOTH` sockets are used directly).
 
 ```sh
 ./build-linux.sh
-./build-linux.sh test         # unit test for the HID report-descriptor parser
+./build-linux.sh test         # portable unit, protocol and driver tests
 ./wireless-battery --list     # print detected levels and exit
-./wireless-battery --dump     # list HID collections
+./wireless-battery --json     # print the devices as JSON and exit
+./wireless-battery --dump     # list HID collections and the power/UPower/BlueZ readings
+./wireless-battery --history  # open the battery history viewer
 ./wireless-battery --quit     # close the running tray instance
 ```
 
-HID access needs a udev rule, otherwise the app starts but finds no devices:
+HID access needs a udev rule, otherwise the app only shows the kernel/UPower/BlueZ fallback levels:
 
 ```sh
 sudo cp linux/70-wireless-battery.rules /etc/udev/rules.d/
@@ -429,11 +435,11 @@ prefix ensures that `uaccess` is applied before systemd's
 
 The tray icon works natively on KDE Plasma; GNOME needs an AppIndicator host such as
 `gnome-shell-extension-appindicator`. The optional launcher is `linux/wireless-battery.desktop`
-(install it plus `linux/wireless-battery.svg` and the binary into `~/.local/`).
+(install it plus `linux/wireless-battery.svg` and the binary into `~/.local/`). Settings are kept in
+`~/.config/wireless-battery/config.ini` and battery history in `~/.local/share/wireless-battery/`.
 
-Phase 1 covers Logitech, Razer, SteelSeries, Corsair, HyperX, PlayStation, Cooler Master, Glorious,
-Finalmouse, Keychron, Ninjutso, Rapoo, Zebronics (3554:FC0A) and the shared Kysona/Pulsar/ATK/G-Wolves
-protocols. Bluetooth/UPower fallbacks, HeadsetControl and the remaining vendors are planned follow-up phases.
+Not on Linux yet: AirPods, Phone Link, Sony / Marshall / Soundcore / JBL speaker Bluetooth readers,
+the GameSir Cyclone Pro over Bluetooth LE, ArmorX and the Xbox (XInput) fallback.
 
 ## Limitations
 
