@@ -72,6 +72,7 @@ Record battery history = Akkumulátor-előzmények rögzítése
 Show on the taskbar (icon + percentage) = Megjelenítés a tálcán (ikon + százalék)
 Show as tray icons = Megjelenítés tálca ikonként
 Background behind taskbar text (for transparent taskbars) = Háttér a tálca szövege mögött (átlátszó tálcákhoz)
+Icons above percentages (narrower) = Ikonok a százalékok felett (keskenyebb)
 All monitors = Összes monitor
 Main monitor only = Csak a fő monitor
 {monitor} only = Csak: {monitor}
