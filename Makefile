@@ -242,6 +242,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/headset_settings_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/app_volume_test.cpp -o build/app_volume_test.exe
 	./build/app_volume_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/roccat_xp_air_test.cpp -o build/roccat_xp_air_test.exe
+	./build/roccat_xp_air_test.exe
 
 test-update-core:
 	@mkdir -p build

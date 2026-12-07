@@ -18,6 +18,8 @@
 // only the device's own level is shown then. Nothing on the headset is changed; the request is read-only.
 #include "drivers.h"
 
+#include "roccat_xp_air_protocol.h"
+
 namespace {
 
 constexpr USHORT kVid = 0x1E7D;
@@ -135,10 +137,86 @@ void PollKoneProAir(PollContext& ctx) {
     }
 }
 
+// ROCCAT Kone XP Air: cable 1E7D:2CB2 (target 0) and dongle 1E7D:2CB6 (target 1), 30-byte feature
+// report 06 on FF03:FF00 (interface 2). Protocol from konexp docs/PROTOCOL-XP-AIR.md, confirmed on
+// hardware. The dongle answers 0c to every request until Swarm's link check ran; Swarm also writes
+// 4e ("software active") afterwards, which this driver does not send because it is not a read.
+bool XpAirRead(HidDev& d, BYTE target, BYTE cmd, BYTE op, std::vector<BYTE>& reply) {
+    std::vector<BYTE> req(30, 0);
+    req[0] = roccat_xp_air::kReportId;
+    req[1] = target;
+    req[2] = cmd;
+    req[3] = op;
+    req[4] = 0;  // no request payload
+    d.Flush();
+    if (!d.SetFeature(req)) return false;
+    Sleep(90);
+    return d.GetFeature(roccat_xp_air::kReportId, reply) && reply.size() >= 5 &&
+           reply[0] == roccat_xp_air::kReportId;
+}
+
+// Link check, read-only half of Swarm's open sequence: target 0, command 0, op 04 then 05, each
+// polled until the status leaves 00. Op 05 with status 08 and byte 13 = 01 means the mouse is linked.
+bool XpAirLink(HidDev& d) {
+    bool linked = false;
+    for (BYTE op : { (BYTE)0x04, (BYTE)0x05 }) {
+        std::vector<BYTE> reply;
+        bool answered = false;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            if (!XpAirRead(d, 0, 0x00, op, reply)) return false;
+            if (reply[3] != 0) {
+                answered = true;
+                break;
+            }
+            Sleep(50);
+        }
+        if (!answered || reply[3] != roccat_xp_air::kStatusOk) return false;
+        if (op == 0x05) linked = reply.size() > 13 && reply[13] == 0x01;
+    }
+    return linked;
+}
+
+void PollKoneXpAir(PollContext& ctx) {
+    struct Link { USHORT pid; BYTE target; bool cable; };
+    for (const Link& l : { Link{ 0x2CB2, 0, true }, Link{ 0x2CB6, 1, false } }) {
+        if (ctx.IsClaimed(kVid, l.pid)) continue;
+        auto colls = ctx.Find(kVid, l.pid, [](const HidColl& c) {
+            return c.iface == 2 && c.page() == 0xFF03 && c.usage() == 0xFF00 && c.featLen() == 30;
+        });
+        if (colls.empty()) continue;
+        HidDev d;
+        if (!d.Open(*colls[0]) && !d.OpenFeatureOnly(*colls[0])) continue;
+        if (!l.cable && !XpAirLink(d)) continue;  // unlinked dongle: every answer is status 0c
+        std::vector<BYTE> reply;
+        if (!XpAirRead(d, l.target, roccat_xp_air::kCmdBattery, roccat_xp_air::kOpRead, reply)) continue;
+        int percent = -1;
+        bool charging = false;
+        if (!roccat_xp_air::ParseBatteryReply(reply, percent, charging)) continue;
+        DeviceStatus s;
+        s.key = L"roccat:kone-xp-air";
+        s.name = L"ROCCAT Kone XP Air";
+        s.kind = DeviceKind::Mouse;
+        s.via = l.cable ? L"USB cable" : L"2.4 GHz receiver";
+        s.percent = percent;
+        s.charging = charging || l.cable;
+        s.graceSec = 1800;
+        // The mouse on its cable beside its dongle is one entry, shown as charging.
+        bool merged = false;
+        for (auto& o : ctx.out)
+            if (o.key == s.key) {
+                if (l.cable || !o.charging) o = s;
+                merged = true;
+            }
+        if (merged) ctx.Claim(kVid, l.pid);
+        else ctx.Add(s, kVid, l.pid);
+    }
+}
+
 }  // namespace
 
 void PollRoccat(PollContext& ctx) {
     PollKoneProAir(ctx);
+    PollKoneXpAir(ctx);
     if (ctx.IsClaimed(kVid, kSynMaxAir)) return;
     auto colls = ctx.Find(kVid, kSynMaxAir, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.usage() == 0x0001 && c.inLen() >= 64 && c.outLen() >= 64;
