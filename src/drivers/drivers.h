@@ -88,6 +88,7 @@ void PollDarmosharkNrf(PollContext& ctx); // Darmoshark M3S Pro on the Nordic 1K
 void PollAtkSerial(PollContext& ctx); // ATK N9 Pro / N9 Ultra headsets (virtual COM port)
 void PollAtkMercury(PollContext& ctx); // ATK Mercury I / M1 headset (373B:107C receiver)
 void PollKeychron(PollContext& ctx);  // Keychron mice (incl. Ultra-Link 8K receiver), Nape Pro trackball (Link-KM receiver), keyboards with battery firmware
+void PollIChipKeyboard(PollContext& ctx);  // I-CHIP 056D:C077 keyboard receiver, battery query on FF00:0001
 void PollCherry(PollContext& ctx);    // CHERRY MX 3.0S Wireless (FF1C channel) and the Cherry XTRFY 1K mouse receiver (046A:0330, CompX protocol)
 void PollNuphy(PollContext& ctx);     // NuPhy WH80 over USB cable (19F5:A011)
 void PollWobkey(PollContext& ctx);    // Wobkey Rainy75 V2 keyboard (36B0:3071 receiver / 36B0:3075 cable)

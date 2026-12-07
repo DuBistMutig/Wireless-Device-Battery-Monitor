@@ -86,6 +86,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/darkrim_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/nuphy_driver_test.cpp src/drivers/nuphy.cpp -o build/nuphy_driver_test.exe
 	./build/nuphy_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/ichip_keyboard_driver_test.cpp src/drivers/ichip_keyboard.cpp -o build/ichip_keyboard_driver_test.exe
+	./build/ichip_keyboard_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/nuphy_protocol_test.cpp -o build/nuphy_protocol_test.exe
 	./build/nuphy_protocol_test.exe
 	$(CXX) $(CXXFLAGS) tests/maono_driver_test.cpp src/drivers/maono.cpp -o build/maono_driver_test.exe

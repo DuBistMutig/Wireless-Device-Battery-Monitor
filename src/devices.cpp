@@ -69,6 +69,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollHub5565Headsets(ctx);  // ATK N9 V2 headsets (373B), before Kysona, which would send them mouse frames
     PollKysona(ctx);
     PollKeychron(ctx);
+    PollIChipKeyboard(ctx);
     PollCherry(ctx);
     PollNuphy(ctx);
     PollWobkey(ctx);
