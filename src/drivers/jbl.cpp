@@ -81,6 +81,9 @@ constexpr Hidv1Model kHidv1Models[] = {
     { 0x2115, 5, 0x0001, L"JBL Quantum 360 Wireless" },
     { 0x2069, 5, 0, L"JBL Quantum 810 Wireless" },  // its interface 5 collection is FF13:0001
     { 0x2088, 5, 0, L"JBL Quantum 910 Wireless" },  // FF13:0001 on interface 5, tested in issue #4222
+    // Quantum 800 (203E): QuantumENGINE's Q800 HIDV1 uses the same GET 68 / GET 49 on interface 5, FF00:0001
+    // (read on hardware by a user). No charging state.
+    { 0x203E, 5, 0, L"JBL Quantum 800" },
 };
 
 void PollHidv1(PollContext& ctx) {
@@ -92,8 +95,15 @@ void PollHidv1(PollContext& ctx) {
              })) {
             HidDev d;
             BYTE linked = 0, percent = 0;
-            if (!d.OpenReadOnly(*c) || !d.GetFeatureByte(0x68, linked) || linked != 1 ||
-                !d.GetFeatureByte(0x49, percent) || percent > 100) continue;
+            // The Quantum 800 declares 64-byte feature reports: fall back to a full-length GET.
+            auto get = [&d](BYTE id, BYTE& v) {
+                if (d.GetFeatureByte(id, v)) return true;
+                std::vector<BYTE> r;
+                if (!d.GetFeature(id, r) || r.size() < 2 || r[0] != id) return false;
+                v = r[1];
+                return true;
+            };
+            if (!d.OpenReadOnly(*c) || !get(0x68, linked) || linked != 1 || !get(0x49, percent) || percent > 100) continue;
             DeviceStatus s;
             s.key = L"jbl:" + Hex4(m.pid);
             s.name = m.name;

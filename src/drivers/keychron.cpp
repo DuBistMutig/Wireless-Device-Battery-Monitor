@@ -56,6 +56,14 @@ const wchar_t* UltraKeyboardName(USHORT pid) {
     return nullptr;
 }
 
+// QMK wireless keyboards (KC_GET_BATTERY patch) by their USB product id (keyboard.json "pid" in
+// Keychron/qmk_firmware): K5 Max 0A50-0A58; K8 Max 0A80-0A85 (ANSI/ISO/JIS, RGB then white).
+const wchar_t* QmkKeyboardName(USHORT pid) {
+    if (pid >= 0x0A50 && pid <= 0x0A58) return L"Keychron K5 Max";
+    if (pid >= 0x0A80 && pid <= 0x0A85) return L"Keychron K8 Max";
+    return L"Keychron keyboard";
+}
+
 // Sends a 32-byte request to the receiver's raw HID interface and waits for a reply starting with `cmd`.
 bool LinkQuery(HidDev& d, BYTE cmd, std::vector<BYTE>& r, int timeoutMs) {
     std::vector<BYTE> req(33, 0);  // report id 0 (unnumbered) + 32 bytes
@@ -100,7 +108,7 @@ void PollKeychronLinkKeyboard(PollContext& ctx, USHORT vid, USHORT pid) {
         if (r[1] > 100) return;
         DeviceStatus s;
         s.key = L"keychron-kb:" + Hex4(kbPid);  // same key over the receiver and the cable
-        s.name = (kbPid >= 0x0A50 && kbPid <= 0x0A58) ? L"Keychron K5 Max" : L"Keychron keyboard";
+        s.name = QmkKeyboardName(kbPid);
         s.kind = DeviceKind::Keyboard;
         s.via = viaLink ? L"2.4 GHz receiver" : L"USB cable";
         s.percent = r[1];
@@ -284,6 +292,15 @@ constexpr USHORT kUltraLink8k = 0xD028;  // Keychron Ultra-Link 8K receiver
 // Link-KM receivers that pair a mouse (e.g. the M6, slot pid 3434:D064) answer the same "8k" B5/B3
 // queries on FFC1:0001. Checked on a real M6 on a 3434:D029 Link-KM receiver.
 constexpr USHORT kLinkKmMouse = 0xD029;
+// The M5 on its own USB cable (D048) answers the same B3 06 on FFC1:0001, with no receiver slots to ask (HaloBattery,
+// providers/keychron.py, after keychron-battery-dkms). Untested here.
+constexpr USHORT kM5Cable = 0xD048;
+// The TurboLink 8K receiver (D05A) and the G6 HE 8K on its USB cable (D09D) expose the same FFC1:0001
+// collection with numbered 64-byte reports (plus 008C:0001), not the 65-byte "8k_nordic" one, so they are
+// read the same way: slots then B3 06 on the receiver, B3 06 directly on the cable. Collections from user
+// reports; untested here.
+constexpr USHORT kTurboLink8k = 0xD05A;
+constexpr USHORT kG6He8kCable = 0xD09D;
 constexpr BYTE kUltraReceiverReport = 0xB5;
 constexpr BYTE kUltraMouseReport = 0xB3;
 
@@ -304,16 +321,18 @@ bool UltraQuery(HidDev& d, BYTE id, BYTE cmd, std::vector<BYTE>& r, BYTE replyId
 
 // 8K mouse on the Ultra-Link 8K receiver, or a mouse on the Link-KM (D029), via the Launcher protocol "8k" on FFC1:0001.
 void PollUltraLink(PollContext& ctx) {
-    for (USHORT rpid : {kUltraLink8k, kLinkKmMouse}) {
+    for (USHORT rpid : {kUltraLink8k, kLinkKmMouse, kTurboLink8k, kM5Cable, kG6He8kCable}) {
         for (const HidColl* c : ctx.Find(0x3434, rpid, [](const HidColl& c) { return c.page() == 0xFFC1 && c.usage() == 0x01 && c.outLen() >= 21 && c.inLen() >= 21; })) {
             HidDev d;
             if (!d.Open(*c)) continue;
             std::vector<BYTE> r;
-            // Only ask when a mouse sits in a receiver slot and is connected.
-            if (!UltraQuery(d, kUltraReceiverReport, 0x03, r)) continue;
-            bool connected = false;
+            // Only ask when a mouse sits in a receiver slot and is connected (on its cable the mouse is there).
+            bool cable = rpid == kM5Cable || rpid == kG6He8kCable;
+            if (!cable && !UltraQuery(d, kUltraReceiverReport, 0x03, r)) continue;
+            bool connected = cable;
             USHORT mousePid = 0;
             for (int off : {3, 8, 13}) {  // payload offsets 2/7/12 (+1 for the report id): vid LE16, pid LE16, status
+                if (cable) break;
                 // A keyboard in the slot never answers B3 06 (checked on a Q6 Ultra 8K): it is not a mouse to wait for.
                 USHORT slotPid = (USHORT)(r[off + 2] | (r[off + 3] << 8));
                 bool keyboard = UltraKeyboardName(slotPid) != nullptr;
@@ -329,9 +348,11 @@ void PollUltraLink(PollContext& ctx) {
             DeviceStatus s;
             s.key = L"keychron:" + Hex4(rpid);
             if (rpid == kLinkKmMouse) s.name = mousePid == 0xD064 ? L"Keychron M6" : L"Keychron mouse";
+            else if (rpid == kM5Cable) s.name = L"Keychron M5";
+            else if (rpid == kG6He8kCable) s.name = L"Keychron G6 HE 8K";
             else s.name = CleanName(HidProduct(*c));
             s.kind = DeviceKind::Mouse;
-            s.via = L"2.4 GHz receiver";
+            s.via = cable ? L"USB cable" : L"2.4 GHz receiver";
             s.percent = percent;
             s.charging = (power & 0x80) != 0;
             ctx.Add(s, 0x3434, rpid);

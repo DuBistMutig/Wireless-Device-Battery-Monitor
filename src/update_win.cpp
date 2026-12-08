@@ -1,4 +1,5 @@
 #include "update_win.h"
+#include "packaged.h"
 #include "app_version.h"
 #include "update_apply.h"
 #include "update_signature.h"
@@ -39,6 +40,8 @@ std::atomic<bool> shuttingDown{false};
 std::atomic<unsigned> progress{0};
 std::wstring lastError;
 HANDLE applyProcess = nullptr;
+std::wstring applyInstaller;
+const wchar_t* startupMessage = nullptr;  // result of the update that started this instance, shown on the first tick
 
 void Cancel() { cancelled = true; }
 
@@ -224,6 +227,8 @@ void CleanOldDownloads() {
 }
 
 void Initialize() {
+    if (packaged::IsPackaged()) return;  // the Microsoft Store updates the packaged app
+    startupMessage = ReportFinishedUpdate(GetCommandLineW());
     CleanOldDownloads();
     started = GetTickCount64();
     DWORD enabled = 1, size = sizeof(enabled);
@@ -247,14 +252,23 @@ void Initialize() {
 }
 
 void Tick(HWND owner) {
-    if (dialogOpen || shuttingDown) return;
+    if (packaged::IsPackaged() || dialogOpen || shuttingDown) return;
+    if (startupMessage) {
+        const wchar_t* message = startupMessage;
+        startupMessage = nullptr;
+        ShowMessage(owner, message);
+        return;
+    }
     if (operation == Operation::Installing) {
         DWORD status = WaitForSingleObject(applyProcess, 0);
         if (status != WAIT_TIMEOUT) {
+            const wchar_t* message = status == WAIT_OBJECT_0 ? SetupExited(applyProcess, applyInstaller) : nullptr;
             CloseHandle(applyProcess);
             applyProcess = nullptr;
+            applyInstaller.clear();
             operation = Operation::Idle;
             if (status == WAIT_FAILED) lastError = L"Could not monitor the update installer.";
+            if (message) ShowMessage(owner, message);
         }
         return;
     }
@@ -290,7 +304,7 @@ void Shutdown() {
 
 bool Busy() { return dialogOpen || operation != Operation::Idle; }
 bool AutomaticEnabled() { return automatic && appversion::official; }
-bool Supported() { return appversion::official; }
+bool Supported() { return appversion::official && !packaged::IsPackaged(); }
 void ToggleAutomatic() {
     if (!appversion::official) return;
     automatic = !automatic;
@@ -538,15 +552,20 @@ void DownloadAndInstall(HWND owner) {
         return;
     }
     if (!StartApply(owner, downloaded.file, downloaded.release, &applyProcess)) DeleteFileW(downloaded.file.c_str());
-    else operation = Operation::Installing;
+    else { applyInstaller = downloaded.file; operation = Operation::Installing; }
 }
 
 void ShowAvailable(HWND owner) {
     if (Busy() || shuttingDown) return;
     Installation installed = FindInstallation(ExecutablePath());
+    // Scoop owns its app folder: installing over it would fight `scoop update`, so only point there.
+    bool scoop = ScoopInstall(ExecutablePath());
+    if (scoop) installed.valid = false;
     std::wstring content = TF(L"Installed version: {version}", { { L"version", appversion::wide } }) + L"\n" +
                            TF(L"Available version: {version}", { { L"version", Widen(known.tag) } });
-    if (!installed.valid)
+    if (scoop)
+        content += std::wstring(L"\n\n") + T(L"BatteryHub was installed with Scoop. To update, run: scoop update batteryhub");
+    else if (!installed.valid)
         content += std::wstring(L"\n\n") + T(L"This is a portable or unregistered copy. Download the portable ZIP from the release page.");
     TASKDIALOG_BUTTON buttons[3] = {
         { 100, T(L"Download and install") }, { 101, T(L"Release notes") }, { IDCANCEL, T(L"Later") }

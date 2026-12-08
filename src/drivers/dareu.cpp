@@ -7,6 +7,10 @@
 // Sharkoon Skiller SGM50W (260D:1125, issue #1377): Sharkoon's firmware updater for it is a Compx tool
 // (DeviceVidPid=260d1124, the ID it flashes over the cable) and the device exposes the same FF02:0002 feature-17 /
 // FF01:0000 input-17 pair, so the same query is sent. Not tested on hardware.
+// iRocks M31R (14A5:C009, Discord request): its dump lists the same Compx collections (FF02:0002 feature 17,
+// FF01:0000 input 17, plus FF03:0000 8/0 and FF04:0002 feature 8), so the same query is sent. Interface
+// numbers were not in the report, so any interface is accepted there. Not tested on hardware: the level is
+// read as a percentage like the EM901X; older Areson receivers send 0..10 in this byte instead.
 //
 // DAREU A84 keyboard (260D:0022, SONiX chip). From the official "DAREU A84 THREE MODE MECHANICAL
 // KEYBOARD V1.6" driver (dareu.com/pages/keyboard-driver): its launcher (DeviceDriver.exe, config
@@ -168,16 +172,27 @@ void PollDareu(PollContext& ctx) {
     PollDareuTogran(ctx);
     PollDareuA84(ctx);
     PollDareuA950Wing(ctx);
-    const USHORT vid = 0x260D;
+    struct Compx {
+        USHORT vid, pid;
+        const wchar_t* name;
+        bool cable, anyInterface;
+    };
+    static const Compx kCompx[] = {
+        { 0x260D, 0x1090, L"DAREU EM901X", true, false },
+        { 0x260D, 0x1074, L"DAREU EM901X", false, false },
+        { 0x260D, 0x1125, L"Sharkoon Skiller SGM50W", false, false },
+        { 0x14A5, 0xC009, L"iRocks M31R", false, true },
+    };
     // Prefer a valid cable reading over potentially cached receiver telemetry.
     bool em901xRead = false;
-    for (USHORT pid : { USHORT(0x1090), USHORT(0x1074), USHORT(0x1125) }) {
+    for (const Compx& m : kCompx) {
+        const USHORT vid = m.vid, pid = m.pid;
         if (ctx.IsClaimed(vid, pid) || (em901xRead && pid == 0x1074)) continue;
-        auto inputs = ctx.Find(vid, pid, [](const HidColl& c) {
-            return c.iface == 1 && c.page() == 0xFF01 && c.usage() == 0 && c.inLen() == 17;
+        auto inputs = ctx.Find(vid, pid, [&m](const HidColl& c) {
+            return (m.anyInterface || c.iface == 1) && c.page() == 0xFF01 && c.usage() == 0 && c.inLen() == 17;
         });
-        auto features = ctx.Find(vid, pid, [](const HidColl& c) {
-            return c.iface == 1 && c.page() == 0xFF02 && c.usage() == 2 && c.featLen() == 17;
+        auto features = ctx.Find(vid, pid, [&m](const HidColl& c) {
+            return (m.anyInterface || c.iface == 1) && c.page() == 0xFF02 && c.usage() == 2 && c.featLen() == 17;
         });
         // Do not pair arbitrary collections when multiple devices share a product ID.
         if (inputs.size() != 1 || features.size() != 1) continue;
@@ -197,13 +212,13 @@ void PollDareu(PollContext& ctx) {
             if (r.size() != 17 || r[0] != 0x09 || r[1] != 0x04 || r[2] != 0 || r[6] > 100) continue;
             DeviceStatus s;
             s.key = L"dareu:" + Hex4(vid) + L":" + Hex4(pid);
-            s.name = pid == 0x1125 ? L"Sharkoon Skiller SGM50W" : L"DAREU EM901X";
+            s.name = m.name;
             s.kind = DeviceKind::Mouse;
-            s.via = pid == 0x1090 ? L"USB cable" : L"2.4 GHz receiver";
+            s.via = m.cable ? L"USB cable" : L"2.4 GHz receiver";
             s.percent = r[6];
             s.charging = r[7] != 0;
             ctx.Add(s, vid, pid);
-            em901xRead = pid != 0x1125;
+            em901xRead = vid == 0x260D && pid != 0x1125;
             break;
         }
     }

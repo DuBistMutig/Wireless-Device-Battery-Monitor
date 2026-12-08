@@ -7,6 +7,7 @@
 #include <vector>
 #include "brands.h"
 #include "devices.h"
+#include "strip_place.h"
 
 struct WidgetItem {
     DeviceKind kind = DeviceKind::Other;
@@ -21,6 +22,11 @@ struct WidgetItem {
     bool low      = false;
     bool bluetooth = false;  // picks the Bluetooth icon when the device type is unknown
     bool wirelessLink = false;  // on a 2.4 GHz receiver: small wireless mark after the level (opt-in, PR #2277)
+    int link = 0;           // connection mark after the level (opt-in): 0 none, 1 2.4 GHz receiver, 2 Bluetooth, 3 USB cable
+    int color = -1;         // the device's own icon colour 0xRRGGBB; -1 = automatic (taskbar text, or the brand's)
+    bool glow = false;      // soft glow around the icon in its colour (the device's choice)
+    std::wstring iconFile;  // the device's own icon (image file) instead of the glyph; empty = the glyph
+    std::vector<std::wstring> hiddenOn;  // ids of monitors (MonitorIdAt) whose taskbar leaves this device out
     std::wstring label;      // tiny caption on the icon; set only when two devices of one kind are shown
     Accent accent  = Accent::None;  // brand color for the icon, its glow and the level bar
     // Shown in the card that opens when the mouse rests on this device in the strip.
@@ -31,6 +37,9 @@ struct WidgetItem {
     std::vector<std::pair<long long, int>> trend;
     double hoursLeft = -1;      // estimated time to empty (the chart's dashed forecast), -1 = none
     std::wstring hoursLeftText; // the same, formatted ("~3 d 4 h")
+    wchar_t glyph = 0;          // icon instead of the device kind's (the microphone status item)
+    bool alert = false;         // icon and text in red (microphone muted)
+    int clickId = 0;            // reported with a left click on this item (wParam of the click message); 0 = a device
 };
 
 namespace widget {
@@ -40,8 +49,8 @@ void SetMyFinder(bool on);
 bool HasMyFinder();
 // The Segoe Fluent Icons glyph the strip uses for a kind of device (also used by the menu).
 wchar_t DeviceGlyph(DeviceKind kind, bool bluetooth);
-// Creates the widget on the primary taskbar. Clicks are reported by posting `clickMsg` to `notifyWnd`,
-// with wParam = 1 + the index of the device left-clicked, or 0 for the menu.
+// Creates the widget on the primary taskbar. Clicks are reported by posting `clickMsg` to `notifyWnd`. A left
+// click on a device passes 1 + its index as wParam, on an item with a clickId that id; 0 opens the menu.
 bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, bool lightTheme);
 void Destroy();
 bool Alive();
@@ -50,6 +59,9 @@ void SetItems(const std::vector<WidgetItem>& items, const std::wstring& summary)
 // The 24-hour chart in the card shown when the mouse rests on a device (on by default).
 void SetCardChart(bool chart);
 void SetLightTheme(bool light);
+// Re-reads "Show accent colour on Start and taskbar" and the accent colour: the hover card and the plain tooltip
+// take the taskbar's accent colour while it is shown there. Call on WM_SETTINGCHANGE "ImmersiveColorSet".
+void RefreshAccent();
 // Draws a rounded plate in the taskbar's colours behind the text (kept across Create/Destroy).
 void SetBackground(bool on);
 // Include '%' after numeric battery levels (kept across Create/Destroy).
@@ -85,9 +97,28 @@ void SetFarLeft(bool on);
 // Just left of the taskbar apps (Start / Widgets) on a centred Windows 11 taskbar, where there is room;
 // otherwise next to the clock as usual (kept across Create/Destroy).
 void SetBeforeApps(bool on);
+// Just right of the last task button ("next to the icons"), where there is room before the clock; otherwise next
+// to the clock as usual (kept across Create/Destroy).
+void SetAfterApps(bool on);
+// Moves the content up (negative) or down (positive) on a horizontal taskbar, in DPI-independent pixels, -40..40
+// (kept across Create/Destroy).
+void SetHeightOffset(int px);
+// While the strip would cover task buttons, it switches to the narrower ring style, and back once there is room
+// (on by default; kept across Create/Destroy).
+void SetRingWhenCrowded(bool on);
+// The id of the monitor whose taskbar is at `pt` (screen coordinates), or empty when no taskbar is there. Used for
+// WidgetItem::hiddenOn.
+std::wstring MonitorIdAt(POINT pt);
+// Taskbars on screen (the main one plus one per other monitor that shows a taskbar).
+int TaskbarCount();
 // Which taskbars show the strip: L"all" (default), L"main", or the id of one other monitor from
 // OtherMonitors() (then only that monitor shows it). Kept across Create/Destroy.
 void SetMonitorChoice(const std::wstring& choice);
+// Also treat DisplayFusion's own taskbars (on monitors without a Windows taskbar) as other monitors' taskbars
+// (opt-in, off by default; kept across Create/Destroy). Does nothing while DisplayFusion is not running.
+void SetDisplayFusionTaskbars(bool on);
+// True while DisplayFusion shows at least one of its taskbars (whether or not the option above is on).
+bool DisplayFusionRunning();
 struct MonitorOption {
     std::wstring id;     // lasting monitor identity, stored in the settings
     std::wstring label;  // "Display 3 (right)"
@@ -101,4 +132,24 @@ std::vector<MonitorOption> OtherMonitors();
 // Re-checks the taskbar layout and moves the widget if needed; call about once a second.
 // Returns false when the taskbar it was attached to is gone.
 bool Reposition();
+
+// ---- for other strips on the taskbar (the Now Playing strip) ----
+// Reads what is on `bar` (screen coordinates) to place another strip there with strip_place::Place(): the
+// notification area / clock, the taskbar apps (Windows 11, from the UI Automation lookup thread), and what must
+// stay uncovered: the battery strip, the Widgets button, News and Interests, and other apps' widgets while "Make
+// room for other taskbar widgets" is on. Never blocks; false when the taskbar is gone or hidden.
+// True when a window of another process sits above `w` among its siblings. BatteryHub's own windows on the same
+// taskbar (the battery strip and the Now Playing strip) never count, or each would keep raising itself over the
+// other and both would flicker.
+bool CoveredByOthers(HWND w);
+bool ReadTaskbar(HWND bar, strip_place::Taskbar& out);
+// Taskbars the lookup thread measures for ReadTaskbar() (besides the battery strip's own); empty to stop.
+void MeasureTaskbars(const std::vector<HWND>& bars);
+// The other monitors' taskbars, in the order OtherMonitors() finds them (unsorted).
+std::vector<HWND> OtherTaskbars();
+// A monitor's lasting id (as OtherMonitors() / FindMonitor() use), for a monitor or a taskbar on it.
+std::wstring MonitorIdOf(HMONITOR mon);
+std::wstring TaskbarMonitorId(HWND bar);
+// The taskbar's accent colour while "Show accent colour on Start and taskbar" is on; false when it is off.
+bool AccentColor(COLORREF& c);
 }

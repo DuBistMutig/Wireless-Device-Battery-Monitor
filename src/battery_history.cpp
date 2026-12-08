@@ -600,6 +600,34 @@ void Initialize(bool demo) {
 
 const std::set<std::wstring>& KeysAtStartup() { return g_keysAtStartup; }
 
+bool ClearDevice(const std::wstring& key) {
+    if (g_demo) return true;
+    bool any = false;
+    for (const auto& s : g_store.samples) any |= s.key == key;
+    if (!any) return true;
+    Store before = g_store;
+    g_store.Clear(key);
+    if (!Rewrite()) {
+        g_store = std::move(before);
+        return false;
+    }
+    if (g_view && key == g_key) InvalidateRect(g_view, nullptr, FALSE);
+    return true;
+}
+
+std::set<std::wstring> Keys() {
+    std::set<std::wstring> out;
+    for (const auto& s : g_store.samples) out.insert(s.key);
+    return out;
+}
+
+long long LastReadingTime(const std::wstring& key) {
+    long long t = 0;
+    for (const auto& s : g_store.samples)
+        if (s.key == key && s.timestamp > t) t = s.timestamp;
+    return t;
+}
+
 void Observe(const std::wstring& key, int percent, bool charging) {
     if (g_demo) return;
     Sample s{key, UtcNow(), percent, charging};

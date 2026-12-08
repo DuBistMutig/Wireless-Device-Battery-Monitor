@@ -428,6 +428,27 @@ int main() {
     ctx = Poll(bm25Cable, { { { 0xB3, 0x06 }, UltraReply(0xB6, 0x06, { { 19, 0x8D } }) } });
     assert(ctx.out.empty());
 
+    // TurboLink 8K receiver (D05A): the same FFC1 collection, slots then base info.
+    auto turbo = UltraCollection();
+    turbo.pid = 0xD05A;
+    ctx = Poll(turbo, { { { 0xB5, 0x03 }, UltraSlots(0, 1) },
+                        { { 0xB3, 0x06 }, UltraReply(0xB3, 0x06, { { 19, 0x80 | 72 } }) } });
+    assert((writes == std::vector<std::vector<BYTE>>{ kUltraAskSlots, kUltraAskBase }));
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"keychron:D05A" && ctx.out[0].name == L"Keychron mouse");
+    assert(ctx.out[0].percent == 72 && ctx.out[0].charging && ctx.out[0].via == L"2.4 GHz receiver");
+    ctx = Poll(turbo, { { { 0xB5, 0x03 }, UltraSlots(0, 0) } });  // mouse off: base info not asked
+    assert((writes == std::vector<std::vector<BYTE>>{ kUltraAskSlots }) && ctx.out.empty());
+
+    // G6 HE 8K on its USB cable (D09D): no slots to ask, base info directly.
+    auto g6Cable = UltraCollection();
+    g6Cable.pid = 0xD09D;
+    ctx = Poll(g6Cable, { { { 0xB3, 0x06 }, UltraReply(0xB3, 0x06, { { 19, 0x80 | 64 } }) } });
+    assert((writes == std::vector<std::vector<BYTE>>{ kUltraAskBase }));
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"keychron:D09D" && ctx.out[0].name == L"Keychron G6 HE 8K");
+    assert(ctx.out[0].percent == 64 && ctx.out[0].charging && ctx.out[0].via == L"USB cable");
+    ctx = Poll(g6Cable, { { { 0xB3, 0x06 }, UltraReply(0xB3, 0x06, { { 19, 0 } }) } });
+    assert(ctx.out.empty() && ctx.claimed.empty());
+
     // Other collections on D028 (e.g. FF0B:0104) are not opened by the Ultra-Link path.
     opens = 0;
     ctx = Poll(UltraCollection(0xFF0B), { { { 0xB5, 0x03 }, UltraSlots(0, 1) } });
@@ -500,5 +521,12 @@ int main() {
     assert((writes == std::vector<std::vector<BYTE>>{ kRawAskSlots, kRawAskQmk }));
     assert(ctx.out.size() == 1 && ctx.out[0].key == L"keychron-kb:0A50" && ctx.out[0].name == L"Keychron K5 Max");
     assert(ctx.out[0].percent == 52 && ctx.out[0].millivolts == 3743 && ctx.out[0].charging);
+
+    // K8 Max (3434:0A80) behind the Keychron Link: B2 names the slot, A4 reads the patched firmware.
+    ctx = PollAll({ RawCollection(0xD030) }, { { { 0xB2, 0x00 }, RawReply({ 0xB2, 0x01, 0x34, 0x34, 0x80, 0x0A, 0x01 }) },
+                                               { { 0xA4, 0x00 }, RawReply({ 0xA4, 64, 0xD0, 0x0E, 0 }) } });
+    assert((writes == std::vector<std::vector<BYTE>>{ kRawAskSlots, kRawAskQmk }));
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"keychron-kb:0A80" && ctx.out[0].name == L"Keychron K8 Max");
+    assert(ctx.out[0].via == L"2.4 GHz receiver" && ctx.out[0].percent == 64 && ctx.out[0].millivolts == 3792 && !ctx.out[0].charging);
     std::puts("Keychron driver tests passed (4K Link, 8K Nordic, 1K receiver, Ultra-Link 8K, Ultra 8K keyboard, no battery, filtering).");
 }

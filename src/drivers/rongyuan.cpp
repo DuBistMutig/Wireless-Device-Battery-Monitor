@@ -198,6 +198,12 @@ void PollRongyuan(PollContext& ctx) {
                 if (vid == 0x3151 && (pid == 0x5038 || pid == 0x4011) && keyboard) {
                     s.graceSec = 1800;
                 }
+                // Same for the mouse on 3151:402D (Attack Shark R3, AJAZZ AJ179 PRO, ...): it sleeps after ~20 s idle
+                // and the receiver then sets the mouse offline flag ([5] = 01) while still reporting the battery level,
+                // so the mouse dropped out of the list on most polls. Observed on an AJAZZ AJ179 PRO.
+                if (vid == 0x3151 && pid == 0x402D && !keyboard) {
+                    s.graceSec = 1800;
+                }
 
                 if (level >= 1 && level <= 100) s.percent = level;
                 ctx.out.push_back(s);

@@ -267,6 +267,34 @@ int main() {
     ctx = Poll({ rx, cable });
     CHECK(ctx.out.size() == 1 && Find(ctx, L"incott:622C") && Find(ctx, L"incott:622C")->charging);
 
+    ctx = Poll({});
+
+    // 14. Xenta receiver (same file): the Attack Shark X8 SE (model code 02) gets its own name.
+    HidColl xenta;
+    xenta.vid = 0x1D57;
+    xenta.pid = 0xFA60;
+    xenta.path = L"xenta";
+    xenta.caps.UsagePage = 0x000A;
+    xenta.caps.InputReportByteLength = 5;
+    const std::vector<BYTE> x8se80 = { 0x03, 0x02, 0x40, 0x01, 0x50 };
+    fakes[L"xenta"] = FakeColl{ {}, { x8se80, x8se80 } };
+    ctx = Poll({ xenta });
+    s = Find(ctx, L"xenta:FA60");
+    CHECK(s && s->name == L"Attack Shark X8 SE" && s->percent == 80 && s->kind == DeviceKind::Mouse);
+    ctx = Poll({});
+
+    // 15. Attack Shark X11 switched on in the morning: the link-up frame claims 100%, the real 70% follows.
+    //     The false 100% is never shown: asleep until two frames agree, then 70%.
+    const std::vector<BYTE> x11Full = { 0x03, 0x55, 0x40, 0x01, 0x64 }, x11At70 = { 0x03, 0x55, 0x40, 0x01, 0x46 };
+    fakes[L"xenta"] = FakeColl{ {}, { x11Full, x11At70 } };
+    ctx = Poll({ xenta });
+    s = Find(ctx, L"xenta:FA60");
+    CHECK(s && s->name == L"Attack Shark X11" && s->percent == -1 && s->asleep);
+    fakes[L"xenta"].inputs = { x11At70 };
+    ctx = Poll({ xenta });
+    s = Find(ctx, L"xenta:FA60");
+    CHECK(s && s->percent == 70 && !s->asleep);
+
     std::puts("incott_driver_test: all passed");
     return 0;
 }
