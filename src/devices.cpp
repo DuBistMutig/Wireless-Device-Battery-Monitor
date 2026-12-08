@@ -50,6 +50,7 @@ std::vector<DeviceStatus> PollAllDevices() {
                         ctx.colls.end());
     PollSinowealthReceiver(ctx);
     PollGlorious(ctx);
+    PollGloriousModelI2(ctx);  // Model I 2 Wireless: passive frames on 093A:821D, no query
     PollAula(ctx);       // before Kysona (shares the 3554 vendor id) and SONiX (shares 05AC:024F)
     PollAulaMouse(ctx);
     PollAulaHeadset(ctx);

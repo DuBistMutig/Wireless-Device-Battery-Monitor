@@ -244,6 +244,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/app_volume_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/roccat_xp_air_test.cpp -o build/roccat_xp_air_test.exe
 	./build/roccat_xp_air_test.exe
+	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/glorious_model_i2_test.cpp -o build/glorious_model_i2_test.exe
+	./build/glorious_model_i2_test.exe
 
 test-update-core:
 	@mkdir -p build
