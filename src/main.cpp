@@ -2780,7 +2780,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     UpdatePlaceholder();  // something to click on until the first poll finishes
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
-    if (!g_demo) {
+    // The event listener keeps a ReadFile pending on HID interrupt IN pipes. Windows counts those
+    // reads as user input, so a listener can keep the display awake forever and even prevent the
+    // idle threshold from ever being reached. With idle-aware polling on, rely on device arrival
+    // notifications, the periodic worker and explicit refresh instead.
+    if (!g_demo && !g_idleAwarePolling) {
         g_sources.push_back(std::make_unique<HidEventListener>(HidEventDecoders()));
         for (auto& src : g_sources) src->Start(g_refreshSink);
     }
