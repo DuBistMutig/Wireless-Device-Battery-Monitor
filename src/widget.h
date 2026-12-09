@@ -42,7 +42,7 @@ bool HasMyFinder();
 wchar_t DeviceGlyph(DeviceKind kind, bool bluetooth);
 // Creates the widget on the primary taskbar. Clicks are reported by posting `clickMsg` to `notifyWnd`,
 // with wParam = 1 + the index of the device left-clicked, or 0 for the menu.
-bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, bool lightTheme);
+bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, UINT hoverMsg, bool lightTheme);
 void Destroy();
 bool Alive();
 // `summary`: every device's level as text, the strip's window name (read by screen readers).

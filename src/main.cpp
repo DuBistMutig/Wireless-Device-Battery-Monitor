@@ -52,6 +52,7 @@ constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
+constexpr UINT WM_WIDGET_HOVER = WM_APP + 5;  // pointer entered the taskbar level strip
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
@@ -1187,7 +1188,7 @@ void Reconcile() {
     bool wasAlive = widget::Alive();
     // Keep, create or remove the strip.
     bool alive = g_wantWidget && !emptyToTray && wasAlive;
-    if (g_wantWidget && !emptyToTray && !alive) alive = widget::Create(g_inst, g_hwnd, WM_WIDGET_CLICK, g_lightTaskbar);
+    if (g_wantWidget && !emptyToTray && !alive) alive = widget::Create(g_inst, g_hwnd, WM_WIDGET_CLICK, WM_WIDGET_HOVER, g_lightTaskbar);
     if (!g_wantWidget || emptyToTray) widget::Destroy();
     // Stays in widget mode while swapped, so device icons are not added to the tray in between.
     bool useWidget = alive || emptyToTray;
@@ -2270,11 +2271,32 @@ void TracePoll(const std::vector<DeviceStatus>& v) {
     fclose(f);
 }
 
+// Skip HID polling while the session is idle. Reading HID input reports wakes sleeping
+// receivers and is counted by Windows as user input, which resets the display idle timer
+// and prevents the screen from turning off. Nobody reads the levels while idle, so keep
+// the last known values. Opt out with HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
+constexpr DWORD IDLE_SKIP_MS = 30 * 1000;
+static bool g_idleAwarePolling = true;
+
+DWORD SessionIdleMs() {
+    LASTINPUTINFO lii = {};
+    lii.cbSize = sizeof(lii);
+    if (!GetLastInputInfo(&lii)) return 0;
+    return GetTickCount() - lii.dwTime;
+}
+
 DWORD WINAPI Worker(LPVOID) {
     refresh_policy::Monitor monitor;
     monitor.BeginStartup();
     HANDLE events[2] = { g_stopEvt, g_refreshEvt };
     for (;;) {
+        if (g_idleAwarePolling && !g_demo && SessionIdleMs() >= IDLE_SKIP_MS) {
+            // Wait on stop/refresh with a 1 s cap: hover and explicit Refresh break out at once,
+            // and plain user activity is noticed within a second.
+            const DWORD idleWait = WaitForMultipleObjects(2, events, FALSE, 1000);
+            if (idleWait == WAIT_OBJECT_0) return 0;
+            continue;
+        }
         AcquireSRWLockExclusive(&g_monitorLock);
         refresh_policy::Mode request = std::exchange(g_monitorRequest, refresh_policy::Mode::Idle);
         std::set<std::wstring> keys = std::move(g_monitorKeys);
@@ -2331,6 +2353,16 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             std::vector<TrayEntry*> shown = OrderedEntries(true);
             if (wp && wp <= shown.size()) ShowHistory(shown[wp - 1]->st.key);
             else ShowMenu();
+            return 0;
+        }
+        case WM_WIDGET_HOVER: {
+            // Pointer just entered the strip: refresh levels instead of waiting for the next poll.
+            static DWORD lastHoverRefresh = 0;
+            const DWORD now = GetTickCount();
+            if (now - lastHoverRefresh >= 2000) {
+                lastHoverRefresh = now;
+                SetEvent(g_refreshEvt);
+            }
             return 0;
         }
         case WM_ENDSESSION:  // sign-out / shutdown / installer restart manager
@@ -2693,6 +2725,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_refreshEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_stopEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_wantWidget = LoadWidgetMode();
+    g_idleAwarePolling = LoadBoolSetting(L"IdleAwarePolling", true);
     g_myFinder = LoadBoolSetting(L"MyFinderWidget", false);
     widget::SetMyFinder(g_myFinder);
     g_hideLastKnown = LoadHideLastKnown();

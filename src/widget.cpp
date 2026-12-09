@@ -18,7 +18,7 @@ namespace {
 
 HWND g_wnd, g_taskbar, g_notify, g_rebar;
 bool g_chartOn = true;  // the hover card's 24-hour chart (menu option)
-UINT g_clickMsg;
+UINT g_clickMsg, g_hoverMsg;
 bool g_light, g_hover;
 bool g_background;  // opaque rounded plate behind the text, for transparent / restyled taskbars
 bool g_showPercentSign = true;  // '%' after numeric levels (menu option, PR #1386)
@@ -1935,6 +1935,7 @@ void SetHover(HWND h, bool on) {
     if (h == g_wnd) {
         if (g_hover == on) return;
         g_hover = on;
+        if (on) PostMessageW(g_notify, g_hoverMsg, 0, 0);  // refresh levels when the pointer arrives
         Paint();
         widget::Reposition();
         return;
@@ -1942,6 +1943,7 @@ void SetHover(HWND h, bool on) {
     for (auto& m : g_mirrors)
         if (m.wnd == h && m.hover != on) {
             m.hover = on;
+            if (on) PostMessageW(g_notify, g_hoverMsg, 0, 0);
             PaintMirror(m);
             PositionMirror(m);
         }
@@ -2159,7 +2161,7 @@ bool HasMyFinder() { return FindMyFinderBar() != nullptr; }
 
 wchar_t DeviceGlyph(DeviceKind kind, bool bluetooth) { return Glyph(kind, bluetooth); }
 
-bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, bool lightTheme) {
+bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, UINT hoverMsg, bool lightTheme) {
     Destroy();
     g_taskbar = g_myFinder ? FindMyFinderBar() : ExplorerTaskbar();
     // A taskbar that another program has hidden (e.g. a dock that replaces it) would carry the strip
@@ -2178,6 +2180,7 @@ bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, bool lightTheme) {
                   : FindWindowExW(g_taskbar, nullptr, L"ReBarWindow32", nullptr);
     g_notify = notifyWnd;
     g_clickMsg = clickMsg;
+    g_hoverMsg = hoverMsg;
     g_light = lightTheme;
     g_inst = inst;
 
