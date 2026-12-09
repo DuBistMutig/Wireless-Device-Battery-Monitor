@@ -162,6 +162,22 @@ const XInputApi& LoadXInput() {
 
 }  // namespace
 
+DWORD LastGamepadActivityTick() {
+    // XInput increments dwPacketNumber whenever controller state changes.
+    static DWORD last = 0;
+    static DWORD packet[4] = {};
+    const XInputApi& api = LoadXInput();
+    if (api.state) {
+        for (DWORD i = 0; i < 4; ++i) {
+            XINPUT_STATE state{};
+            if (api.state(i, &state) != ERROR_SUCCESS) continue;
+            if (packet[i] && state.dwPacketNumber != packet[i]) last = GetTickCount();
+            packet[i] = state.dwPacketNumber;
+        }
+    }
+    return last;
+}
+
 void PollXInput(PollContext& ctx) {
     // An Xbox controller on Bluetooth may already be listed with a real percentage.
     bool btXbox = false;

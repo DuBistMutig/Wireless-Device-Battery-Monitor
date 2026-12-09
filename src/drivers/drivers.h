@@ -197,4 +197,5 @@ void PollArmorX(PollContext& ctx);  // BigBigWon Armor X Pro: level over Bluetoo
 void PollGenericHid(PollContext &ctx);
 void PollBluetooth(PollContext &ctx);
 void PollXInput(PollContext &ctx);
+DWORD LastGamepadActivityTick();  // last XInput state change, for idle detection
 void PollMaono(PollContext &ctx);

@@ -27,6 +27,7 @@
 #include "hid_listener.h"
 #include "alert_rules.h"
 #include "devices.h"
+#include "drivers/drivers.h"
 #include "battery_history.h"
 #include "battery_intelligence.h"
 #include "dashboard.h"
@@ -2271,20 +2272,18 @@ void TracePoll(const std::vector<DeviceStatus>& v) {
     fclose(f);
 }
 
-// Skip HID polling while the session is idle. Reading HID input reports wakes sleeping
-// receivers and is counted by Windows as user input, which resets the display idle timer
-// and prevents the screen from turning off. Both entering and leaving idle are checked in
-// 1 s slices, so a user who stops right after a poll cannot be woken by the next full poll.
-// Nobody reads the levels while idle, so keep the last known values. Opt out with
-// HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
+// Skip HID polling while idle: HID reads reset the display idle timer. Entering and leaving idle
+// are checked in 1 s slices. Opt out with HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
 constexpr DWORD IDLE_SKIP_MS = 30 * 1000;
 static bool g_idleAwarePolling = true;
 
+// Gamepad activity does not update GetLastInputInfo(), so include XInput state changes.
 DWORD SessionIdleMs() {
-    LASTINPUTINFO lii = {};
-    lii.cbSize = sizeof(lii);
-    if (!GetLastInputInfo(&lii)) return 0;
-    return GetTickCount() - lii.dwTime;
+    LASTINPUTINFO lii = { sizeof(lii) };
+    DWORD last = GetLastInputInfo(&lii) ? lii.dwTime : 0;
+    const DWORD pad = LastGamepadActivityTick();
+    if (pad && (!last || (LONG)(pad - last) > 0)) last = pad;
+    return last ? GetTickCount() - last : 0;
 }
 
 DWORD WINAPI Worker(LPVOID) {
