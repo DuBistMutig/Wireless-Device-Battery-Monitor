@@ -2273,8 +2273,10 @@ void TracePoll(const std::vector<DeviceStatus>& v) {
 
 // Skip HID polling while the session is idle. Reading HID input reports wakes sleeping
 // receivers and is counted by Windows as user input, which resets the display idle timer
-// and prevents the screen from turning off. Nobody reads the levels while idle, so keep
-// the last known values. Opt out with HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
+// and prevents the screen from turning off. Both entering and leaving idle are checked in
+// 1 s slices, so a user who stops right after a poll cannot be woken by the next full poll.
+// Nobody reads the levels while idle, so keep the last known values. Opt out with
+// HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
 constexpr DWORD IDLE_SKIP_MS = 30 * 1000;
 static bool g_idleAwarePolling = true;
 
@@ -2309,9 +2311,29 @@ DWORD WINAPI Worker(LPVOID) {
         TracePoll(*v);
         DWORD delay = monitor.DelayAfterPoll(*v, g_pollIntervalMs);
         if (!PostMessageW(g_hwnd, WM_RESULTS, 0, (LPARAM)v)) delete v;
-        DWORD wait = WaitForMultipleObjects(2, events, FALSE, delay);
-        if (wait == WAIT_OBJECT_0) return 0;
-        monitor.OnWaitFinished(wait == WAIT_TIMEOUT);
+        // Idle-aware mode slices the active wait too: a user who stops right after a poll must
+        // be noticed within 1 s, otherwise that scheduled poll could wake the display again.
+        DWORD remaining = delay;
+        for (;;) {
+            const DWORD slice = (g_idleAwarePolling && !g_demo && remaining > 1000) ? 1000 : remaining;
+            const DWORD wait = WaitForMultipleObjects(2, events, FALSE, slice);
+            if (wait == WAIT_OBJECT_0) return 0;
+            if (wait == WAIT_OBJECT_0 + 1) {
+                monitor.OnWaitFinished(false);  // explicit refresh arrived early
+                break;
+            }
+            if (g_idleAwarePolling && !g_demo) {
+                remaining -= slice;
+                if (remaining == 0) {
+                    monitor.OnWaitFinished(true);
+                    break;
+                }
+                if (SessionIdleMs() >= IDLE_SKIP_MS) break;  // go idle before the scheduled poll
+            } else {
+                monitor.OnWaitFinished(true);
+                break;
+            }
+        }
     }
 }
 
