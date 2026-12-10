@@ -10,6 +10,8 @@ body:
         1. In the app: tray menu -> "No battery info" -> click your device. The info is copied and this page opens.
         2. Click the box below and press **Ctrl+V**.
         3. Press **Submit new issue**.
+
+        The issue is labeled and grouped with every other request for the same device. When the protocol is already known, a pull request that adds it is opened automatically.
   - type: textarea
     id: info
     attributes:

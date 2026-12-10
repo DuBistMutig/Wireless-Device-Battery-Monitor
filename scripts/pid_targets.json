@@ -1,0 +1,21 @@
+{
+    "sonix": {
+        "driver_file": "src/drivers/sonix.cpp",
+        "driver_table": "kDongles",
+        "display_name": "SONiX keyboard",
+        "driver_interface": -1,
+        "layout": {
+            "page": "FF60",
+            "usage": "0061",
+            "input_length": 33,
+            "output_length": 33,
+            "feature_length": 0
+        },
+        "device_kind": "keyboard",
+        "readme_file": "README.md",
+        "readme_row_prefix": "| **SONiX keyboards",
+        "readme_insert_before": "AJAZZ AK820 Pro on the",
+        "test_file": "tests/sonix_driver_test.cpp",
+        "test_list_marker": "for (auto id : {"
+    }
+}
