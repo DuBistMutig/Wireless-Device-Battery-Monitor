@@ -1,7 +1,7 @@
 #pragma once
 // Opt-in headset settings through the bundled headsetcontrol.exe (see headset_settings.h). The capability list
 // comes from the battery poll HeadsetControl already runs (`-b -o json`), so looking it up sends nothing new.
-#include <windows.h>
+#include "../platform_compat.h"  // <windows.h> on Windows, the typedefs on Linux
 
 #include <string>
 #include <vector>
@@ -17,6 +17,7 @@ struct Info {
 // Headsets in HeadsetControl's latest battery poll (no command is run here).
 std::vector<Info> Devices();
 
+#ifdef _WIN32  // applying a setting posts to a window: the Windows app only
 // Result of ApplyAsync, posted to the window as the message's LPARAM (the receiver deletes it).
 struct ApplyResult {
     std::wstring key;      // BatteryHub device key the setting was chosen for
@@ -32,5 +33,6 @@ struct ApplyResult {
 // headsetcontrol.exe is missing or the thread could not start (nothing is posted then).
 bool ApplyAsync(HWND hwnd, UINT msg, const std::wstring& key, const std::wstring& pref, int value,
                 const std::vector<std::wstring>& argv);
+#endif
 
 }  // namespace hsc

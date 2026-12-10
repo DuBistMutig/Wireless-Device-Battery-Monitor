@@ -157,9 +157,13 @@ std::string Run(std::wstring cmd, int timeoutMs, int* exitCode = nullptr) {
             if ((LONGLONG)end - (LONGLONG)GetTickCount64() <= 0) { TerminateProcess(pi.hProcess, 1); out.clear(); ok = FALSE; break; }
             Sleep(20);
         }
+#ifdef _WIN32  // only settings (Windows) need the exit code; the battery poll reads the output
         DWORD code = 0;
         if (ok && WaitForSingleObject(pi.hProcess, 2000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && exitCode)
             *exitCode = (int)code;
+#else
+        (void)ok;
+#endif
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
@@ -247,6 +251,7 @@ void Refresh() {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+#ifdef _WIN32
 struct ApplyJob { HWND hwnd; UINT msg; hsc::ApplyResult* result; };
 
 DWORD WINAPI ApplyThread(LPVOID p) {
@@ -269,6 +274,7 @@ DWORD WINAPI ApplyThread(LPVOID p) {
     if (!PostMessageW(job->hwnd, job->msg, 0, (LPARAM)r)) delete r;
     return 0;
 }
+#endif
 
 DWORD WINAPI RefreshThread(LPVOID) {
     Refresh();
@@ -305,6 +311,7 @@ std::vector<Info> Devices() {
     return out;
 }
 
+#ifdef _WIN32
 bool ApplyAsync(HWND hwnd, UINT msg, const std::wstring& key, const std::wstring& pref, int value,
                 const std::vector<std::wstring>& argv) {
     static const std::wstring exe = FindExe();
@@ -318,5 +325,6 @@ bool ApplyAsync(HWND hwnd, UINT msg, const std::wstring& key, const std::wstring
     CloseHandle(t);
     return true;
 }
+#endif
 
 }  // namespace hsc
