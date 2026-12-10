@@ -255,7 +255,13 @@ int HidDev::Read(std::vector<BYTE>& buf, int timeoutMs) {
     struct pollfd pfd{ fd_, POLLIN, 0 };
     int pr = ::poll(&pfd, 1, timeoutMs > 0 ? timeoutMs : 0);
     if (pr <= 0 || !(pfd.revents & POLLIN)) return -1;
-    std::vector<BYTE> tmp(c_.inLen(), 0);
+    // hidraw keeps one report queue per device node, and the HID++ short (7-byte) and long
+    // (20-byte) collections of a device are usually two descriptors of the same node. Whichever
+    // handle polls first consumes the whole report, so a long reply picked up through the short
+    // collection was truncated to the collection's own length and the rest of its payload lost
+    // (unit ids and other multi-byte identity fields never survived). Read with a buffer that can
+    // hold the largest report any collection of this node can deliver.
+    std::vector<BYTE> tmp(std::max<size_t>(c_.inLen(), 64), 0);
     ssize_t got = ::read(fd_, tmp.data(), tmp.size());
     if (got <= 0) return -1;
     size_t off = tmp[0] == 0 ? 1 : 0;

@@ -157,6 +157,22 @@ int main() {
         assert(a.right == -1 && a.box == -1);
     }
 
+    // 6b. Beats Pill (2024, PID 0x201A) is a single-battery speaker (issue #4221): 80%, not charging.
+    {
+        Bytes pill = {
+            0x07, 0x19, 0x01, 0x1A, 0x20, 0x00, 0x08, 0x00,
+            0x03, 0x10, 0x04, 0xDE, 0xF0, 0x1B, 0x4D, 0x39,
+            0x88, 0xF6, 0x5F, 0x49, 0x9F, 0x50, 0xC2, 0xC0,
+            0xE5, 0xE6, 0x26
+        };
+        AirPodsBle::Advert a;
+        assert(AirPodsBle::Parse(pill.data(), pill.size(), a));
+        assert(a.model == 0x201A && a.single);
+        assert(a.left == 80 && !a.leftChg);
+        assert(a.right == -1 && a.box == -1);
+        assert(AirPodsBle::IsSpeakerModel(0x201A) && !AirPodsBle::IsSpeakerModel(0x200A));
+    }
+
     // 7. Dual-bud BLE decoding with leftBroadcasts bit toggled.
     {
         Bytes proLeft = {

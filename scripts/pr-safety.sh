@@ -50,7 +50,13 @@ function flag(cat, text) {
         flag("registry / startup changes", text)
     if (text ~ /(DeleteFile|MoveFile|CopyFile|SHFileOperation|RemoveDirectory|SetFileAttributes|CryptEncrypt|BCryptEncrypt)/)
         flag("deletes, moves or encrypts files", text)
-    if (text ~ /["\047][A-Za-z0-9+\/=]{120,}["\047]/ || text ~ /(0x[0-9A-Fa-f]{2}, *){40,}/)
+    # mawk (the awk Ubuntu runners ship as "awk") mis-reads both shapes below: a quoted {...} never
+    # matches, and a group holding a '*' followed by {n,} matches whatever the count is. So count the
+    # hex bytes and split the quoted run into two plain tests, which behave the same in every awk.
+    hexrun = 0
+    rest = text
+    while (match(rest, /0x[0-9A-Fa-f][0-9A-Fa-f],/)) { hexrun++; rest = substr(rest, RSTART + RLENGTH) }
+    if (hexrun >= 40 || (text ~ /["\047]/ && text ~ /[A-Za-z0-9+\/=]{120,}/))
         flag("long encoded blob (possible hidden payload)", text)
 }
 ' "$diff_file")

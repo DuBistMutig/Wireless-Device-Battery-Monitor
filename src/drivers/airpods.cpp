@@ -230,7 +230,7 @@ void PollAirPods(PollContext& ctx) {
         DeviceStatus s;
         s.name = d.name.empty() ? L"AirPods" : d.name;
         s.key = L"airpods:" + Hex4(d.pid) + L":" + s.name;
-        s.kind = DeviceKind::Headset;
+        s.kind = AirPodsBle::IsSpeakerModel(d.pid) ? DeviceKind::Speaker : DeviceKind::Headset;
         s.vid = 0x004C;
         s.via = L"Bluetooth";
         s.graceSec = d.connected ? 300 : 0;

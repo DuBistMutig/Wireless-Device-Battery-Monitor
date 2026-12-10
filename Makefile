@@ -76,6 +76,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/nuphy_protocol_test.exe
 	$(CXX) $(CXXFLAGS) tests/maono_driver_test.cpp src/drivers/maono.cpp -o build/maono_driver_test.exe
 	./build/maono_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/waizowl_ogm_driver_test.cpp src/drivers/darmoshark.cpp -o build/waizowl_ogm_driver_test.exe
+	./build/waizowl_ogm_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/astro_driver_test.cpp src/drivers/astro.cpp -o build/astro_driver_test.exe
 	./build/astro_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/corsair_bragi_driver_test.cpp src/drivers/corsair.cpp -o build/corsair_bragi_driver_test.exe
@@ -92,6 +94,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/sony_inzone_protocol_test.exe
 	$(CXX) $(CXXFLAGS) tests/rapoo_driver_test.cpp src/drivers/rapoo.cpp -o build/rapoo_driver_test.exe
 	./build/rapoo_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/solakaka_driver_test.cpp src/drivers/solakaka.cpp -o build/solakaka_driver_test.exe
+	./build/solakaka_driver_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/rawm_protocol_test.cpp -o build/rawm_protocol_test.exe
 	./build/rawm_protocol_test.exe
 	$(CXX) $(CXXFLAGS) tests/rawm_driver_test.cpp src/drivers/rawm.cpp -o build/rawm_driver_test.exe
@@ -126,6 +130,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/xiberia_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/mchose_driver_test.cpp src/drivers/mchose.cpp -o build/mchose_driver_test.exe
 	./build/mchose_driver_test.exe
+	$(CXX) $(CXXFLAGS) tests/wlmouse_driver_test.cpp src/drivers/wlmouse.cpp -o build/wlmouse_driver_test.exe
+	./build/wlmouse_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/vgn_driver_test.cpp src/drivers/vgn.cpp -o build/vgn_driver_test.exe
 	./build/vgn_driver_test.exe
 	$(CXX) $(CXXFLAGS) tests/beiying_driver_test.cpp src/drivers/eweadn.cpp -o build/beiying_driver_test.exe
@@ -194,6 +200,8 @@ test: test-update-core test-update-win test-update-signature
 	./build/pulsar_driver_test.exe
 	$(CXX) -std=c++17 -O2 -Wall tests/gamesir_ble_protocol_test.cpp -o build/gamesir_ble_protocol_test.exe
 	./build/gamesir_ble_protocol_test.exe
+	$(CXX) $(CXXFLAGS) tests/gamesir_driver_test.cpp src/drivers/gamesir.cpp -o build/gamesir_driver_test.exe
+	./build/gamesir_driver_test.exe
 	$(CXX) -std=c++17 -O2 -Wall -Wextra tests/fastpair_stream_test.cpp -o build/fastpair_stream_test.exe
 	./build/fastpair_stream_test.exe
 

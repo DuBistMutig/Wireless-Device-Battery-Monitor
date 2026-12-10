@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <utility>
 
 enum class DeviceKind { Other, Mouse, Headset, Keyboard, Gamepad, Phone, Microphone, Speaker };
 
@@ -36,6 +37,20 @@ struct DeviceStatus {
     uint32_t designCapacityMwh = 0;
     uint32_t fullChargeCapacityMwh = 0;
 };
+
+// Drops repeats of the same device. Two nodes can describe one physical device (a mouse behind its
+// receiver answers on the receiver's node and on its own), and every driver names a device by its
+// identity, so entries that share a key are one device and only the first is kept.
+inline std::vector<DeviceStatus> DedupeByKey(std::vector<DeviceStatus> list) {
+    std::vector<DeviceStatus> out;
+    out.reserve(list.size());
+    for (auto& s : list) {
+        bool seen = false;
+        for (const auto& k : out) seen = seen || k.key == s.key;
+        if (!seen) out.push_back(std::move(s));
+    }
+    return out;
+}
 
 // Queries every supported device. Blocking (can take a second or two); call from a worker thread.
 std::vector<DeviceStatus> PollAllDevices();

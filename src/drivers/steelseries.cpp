@@ -189,6 +189,8 @@ const AeroxModel kAerox[] = {
     { 0x185A, 0x1858, L"SteelSeries Aerox 9 Wireless", true, false },
     { 0x1840, 0x1840, L"SteelSeries Prime Wireless", false, false },
     { 0x1842, 0x1840, L"SteelSeries Prime Wireless", true, false },
+    { 0x1848, 0x1848, L"SteelSeries Prime Mini Wireless", false, false },  // receiver tested in issue #4180
+    { 0x184A, 0x1848, L"SteelSeries Prime Mini Wireless", true, false },   // cable, untested
     { 0x1860, 0x1860, L"SteelSeries Aerox 5 Wireless Diablo IV Edition", false, false },  // untested hardware
 };
 

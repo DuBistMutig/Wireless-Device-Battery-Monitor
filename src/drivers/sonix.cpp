@@ -23,8 +23,16 @@
 //   status 0 with level FF = no reading yet; byte 31 = byte sum of bytes 0..30.
 // The receiver is told apart from the cable (same USB id) by its extra interface-0 collection
 // (usage page 1, usage 0, 64-byte reports, no feature report).
+// AJAZZ AK820 Max Plus on the 0C45:FEFE dongle (issue #2854, tested by the reporter) echoes 20 01 with
+// level 0. AJAZZ's web driver (ajazz.driveall.cn) reads it with GET_DEVICE_INFO (command 10) on the
+// same FF60 collection instead, as two read-only requests of 24 bytes each:
+//   request [AA 10 18 addr_lo addr_hi 00 last 00 ...]   addr 0 (last 0), then addr 24 (last 1)
+//   reply   [55 10 18 addr_lo addr_hi ...  24 data bytes at offset 8]
+// In the 48 joined data bytes: [16] work mode (2 = 2.4 GHz), [17] level in percent, [18] charge status.
+// The 0C45 dongles try it only when 20 01 gives no level; on 0C45:FDFD (AK820 Pro) it is untested.
 #include "drivers.h"
 
+#include <algorithm>
 #include <map>
 
 namespace {
@@ -101,6 +109,40 @@ int QueryLevel(HidDev& d) {
         if (n < 4 || r[0] != 0x20 || r[1] != 0x01 || r[2] != 0x00) continue;
         return r[3];
     }
+}
+
+// One GET_DEVICE_INFO packet: copies the reply's 24 data bytes to out.
+bool ReadInfoPacket(HidDev& d, int addr, bool last, BYTE* out) {
+    std::vector<BYTE> req(1 + kLen, 0);
+    req[1] = 0xAA;
+    req[2] = 0x10;
+    req[3] = 24;
+    req[4] = (BYTE)(addr & 0xFF);
+    req[5] = (BYTE)(addr >> 8);
+    req[7] = last ? 1 : 0;
+    d.Flush();
+    if (!d.Write(req)) return false;
+    ULONGLONG end = GetTickCount64() + 500;
+    for (;;) {
+        int left = (int)((LONGLONG)end - (LONGLONG)GetTickCount64());
+        if (left <= 0) return false;
+        std::vector<BYTE> r;
+        int n = d.Read(r, left);
+        if (n < 0) return false;
+        if (n < 32 || r[0] != 0x55 || r[1] != 0x10 || r[2] != 24 || r[3] != req[4] || r[4] != req[5]) continue;
+        std::copy(r.begin() + 8, r.begin() + 32, out);
+        return true;
+    }
+}
+
+// Returns false when the dongle does not answer GET_DEVICE_INFO with a plausible level.
+bool QueryDeviceInfo(HidDev& d, int& level, bool& charging) {
+    BYTE info[48] = {};
+    if (!ReadInfoPacket(d, 0, false, info) || !ReadInfoPacket(d, 24, true, info + 24)) return false;
+    if (info[16] > 3 || info[17] < 1 || info[17] > 100) return false;
+    level = info[17];
+    charging = info[18] != 0;
+    return true;
 }
 
 enum class Flow2 { Level, NoReading, Stock, Silent };
@@ -199,6 +241,11 @@ void PollSonix(PollContext& ctx) {
             // The first request can go unanswered while the 2.4 GHz link wakes up; retry once.
             int level = QueryLevel(d);
             if (level < 0) level = QueryLevel(d);
+            bool charging = false;
+            if (m.vid == 0x0C45 && level <= 0) {
+                int infoLevel = -1;
+                if (QueryDeviceInfo(d, infoLevel, charging)) level = infoLevel;
+            }
             if (level < 0) continue;
             DeviceStatus s;
             s.key = L"sonix:" + Hex4(m.vid) + L":" + Hex4(m.pid);
@@ -207,6 +254,7 @@ void PollSonix(PollContext& ctx) {
             s.via = L"2.4 GHz receiver";
             s.connected = level >= 1 && level <= 100;  // 0: keyboard off, out of range or in another mode
             if (s.connected) s.percent = level;
+            s.charging = s.connected && charging;
             s.graceSec = 1800;  // keep the last value if a sleeping keyboard stops answering
             ctx.Add(s, m.vid, m.pid);
             break;

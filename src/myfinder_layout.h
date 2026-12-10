@@ -12,7 +12,7 @@ inline int GroupLeft(const std::uint32_t* pixels, int width, int height, int max
         for (int y = 1; y < height - 1; ++y) {
             auto a = pixels[y * width + x - 2], b = pixels[y * width + x + 2];
             int contrast = 0;
-            for (int shift : {0, 8, 16})
+            for (int shift : {0, 8, 16, 24})
                 contrast = std::max(contrast, std::abs(int((a >> shift) & 255) - int((b >> shift) & 255)));
             if (contrast >= 40) {
                 ++hits;
@@ -39,14 +39,38 @@ enum class Foreground { Unknown, Dark, Light };
 inline Foreground GlyphForeground(const std::uint32_t* pixels, int width, int height, int edge) {
     if (!pixels || width < 8 || height < 4 || edge < 0 || edge >= width - 2) return Foreground::Unknown;
     int histogram[16]{};
-    int total = 0;
+    int total = 0, transparent = 0, opaque = 0;
     auto luminance = [](std::uint32_t p) { return (77 * int((p >> 16) & 255) +
         150 * int((p >> 8) & 255) + 29 * int(p & 255)) >> 8; };
     int begin = std::max(edge, width / 2);
     for (int y = 1; y < height - 1; ++y) for (int x = begin; x < width - 2; ++x) {
-        ++histogram[luminance(pixels[y * width + x]) / 16]; ++total;
+        auto p = pixels[y * width + x];
+        int a = int((p >> 24) & 255);
+        if (a <= 32) ++transparent;
+        else if (a >= 128) ++opaque;
+        ++histogram[luminance(p) / 16]; ++total;
     }
     if (!total) return Foreground::Unknown;
+    if (transparent * 2 > total && opaque >= 4) {
+        std::int64_t dark = 0, light = 0;
+        int candidates = 0;
+        for (int y = 1; y < height - 1; ++y) for (int x = begin; x < width - 2; ++x) {
+            auto p = pixels[y * width + x];
+            int a = int((p >> 24) & 255);
+            if (a < 128) continue;
+            int r = std::min(255, int((p >> 16) & 255) * 255 / a);
+            int g = std::min(255, int((p >> 8) & 255) * 255 / a);
+            int b = std::min(255, int(p & 255) * 255 / a);
+            if (std::max({r, g, b}) - std::min({r, g, b}) > 48) continue;
+            int lum = (77 * r + 150 * g + 29 * b) >> 8;
+            if (lum >= 160) { light += lum - 128; ++candidates; }
+            else if (lum <= 96) { dark += 128 - lum; ++candidates; }
+        }
+        if (candidates < 4) return Foreground::Unknown;
+        if (light > dark * 2) return Foreground::Light;
+        if (dark > light * 2) return Foreground::Dark;
+        return Foreground::Unknown;
+    }
     int mode = int(std::max_element(histogram, histogram + 16) - histogram);
     if (histogram[mode] * 4 < total) return Foreground::Unknown; // textured/ambiguous background
     int background = mode * 16 + 8;

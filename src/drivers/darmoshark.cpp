@@ -1,5 +1,6 @@
 // Darmoshark M3 and M3S over their Telink receivers. Protocol reference:
 // https://github.com/Barba2k2/darmoshark-m3-configurator/blob/main/PROTOCOL.md
+// OGM Wireless Nordic battery query: https://owlnest.waizowl.com/
 #include "drivers.h"
 
 #include <algorithm>
@@ -132,11 +133,9 @@ bool NrfReadBattery(HidDev& device, int& percent) {
     }
     return false;
 }
-}  // namespace
-
-void PollDarmosharkNrf(PollContext& ctx) {
-    if (ctx.IsClaimed(kNrfVid, kNrfReceiver)) return;
-    for (const HidColl* coll : ctx.Find(kNrfVid, kNrfReceiver, [](const HidColl& c) {
+void PollNrfBatteryMouse(PollContext& ctx, USHORT pid, const wchar_t* name, const wchar_t* keyPrefix) {
+    if (ctx.IsClaimed(kNrfVid, pid)) return;
+    for (const HidColl* coll : ctx.Find(kNrfVid, pid, [](const HidColl& c) {
              return c.iface == 3 && c.page() == 0xFF0A && c.usage() == 1 &&
                     c.inLen() == 65 && c.outLen() == 65;
          })) {
@@ -145,12 +144,23 @@ void PollDarmosharkNrf(PollContext& ctx) {
         if (!device.Open(*coll) || !NrfReadBattery(device, percent)) continue;
 
         DeviceStatus status;
-        status.key = L"darmoshark:" + Hex4(kNrfVid) + L":" + Hex4(kNrfReceiver);
-        status.name = L"Darmoshark M3S Pro";
+        status.key = keyPrefix + Hex4(kNrfVid) + L":" + Hex4(pid);
+        status.name = name;
         status.kind = DeviceKind::Mouse;
         status.via = L"2.4 GHz receiver";
         status.percent = percent;
-        ctx.Add(status, kNrfVid, kNrfReceiver);
+        ctx.Add(status, kNrfVid, pid);
         return;
     }
+}
+}  // namespace
+
+void PollDarmosharkNrf(PollContext& ctx) {
+    PollNrfBatteryMouse(ctx, kNrfReceiver, L"Darmoshark M3S Pro", L"darmoshark:");
+}
+
+void PollWaizowlOgm(PollContext& ctx) {
+    // Owlnest (https://owlnest.waizowl.com/) uses the same Nordic battery query.
+    // Limit probing to the OGM Wireless receiver and its vendor-only collection.
+    PollNrfBatteryMouse(ctx, 0x0727, L"WAIZOWL OGM Wireless", L"waizowl:");
 }

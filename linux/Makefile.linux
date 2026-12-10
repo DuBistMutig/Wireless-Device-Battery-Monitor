@@ -43,6 +43,7 @@ DRIVERS := \
     src/drivers/dareu.cpp \
     src/drivers/darkrim.cpp \
     src/drivers/darmoshark.cpp \
+    src/drivers/dexp.cpp \
     src/drivers/eightbitdo.cpp \
     src/drivers/endgame.cpp \
     src/drivers/endgame_we.cpp \
@@ -102,6 +103,7 @@ DRIVERS := \
     src/drivers/scyrox.cpp \
     src/drivers/semico.cpp \
     src/drivers/sinowealth_receiver.cpp \
+    src/drivers/solakaka.cpp \
     src/drivers/sonix.cpp \
     src/drivers/sprime.cpp \
     src/drivers/steam_controller.cpp \

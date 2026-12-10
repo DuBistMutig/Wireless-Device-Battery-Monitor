@@ -24,6 +24,10 @@ int main() {
     assert(!xenta_protocol::IsStatusCollection(0xFA60, 0xFF00, 0x0001, 5, 0));
     assert(xenta_protocol::IsStatusCollection(0xFA60, 0x000A, 0x0000, 5, 0));
 
+    // IO Nova SE on 1D57:FA60 (issue #3350): model 47, on battery at 100%.
+    assert(xenta_protocol::ParseBatteryReport({0x03, 0x47, 0x40, 0x01, 0x64}, report));
+    assert(report.model == 0x47 && report.state == 0x01 && report.level == 100);
+
     std::puts("xenta_protocol_test: ok");
     return 0;
 }

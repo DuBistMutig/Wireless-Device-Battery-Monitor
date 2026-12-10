@@ -10,6 +10,8 @@ using Reports = std::vector<std::vector<BYTE>>;
 
 // Scripted dongle: the reports queued when a request (command byte, sub byte) is written.
 std::map<std::pair<BYTE, BYTE>, Reports> script;
+// Per-request replies for the 1st, 2nd ... write of that request; used before `script` while any are left.
+std::map<std::pair<BYTE, BYTE>, std::vector<Reports>> sequence;
 Reports pending;
 std::vector<std::vector<BYTE>> writes;
 int opens = 0;
@@ -68,6 +70,12 @@ void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
 bool HidDev::Write(const std::vector<BYTE>& data, int) {
     assert(data.size() == 2);
     writes.push_back(data);
+    auto seq = sequence.find({ data[0], data[1] });
+    if (seq != sequence.end() && !seq->second.empty()) {
+        pending.insert(pending.end(), seq->second.front().begin(), seq->second.front().end());
+        seq->second.erase(seq->second.begin());
+        return true;
+    }
     auto it = script.find({ data[0], data[1] });
     if (it != script.end()) pending.insert(pending.end(), it->second.begin(), it->second.end());
     return true;
@@ -124,9 +132,36 @@ int main() {
     ctx = Poll(core, Dongle(Link(1), Battery(101)));
     assert(ctx.out.size() == 1 && ctx.out[0].connected && ctx.out[0].percent < 0);
 
-    // The other Haste 2 Wireless dongles use the same protocol and their own name.
-    ctx = Poll(Collection(0x0D97, 0xFF00), Dongle(Link(1), Battery(33)));
+    // Haste 2 Wireless on its USB cable (0D97, issue #376): same protocol, listed as wired under the dongle's key.
+    ctx = Poll(Collection(0x0D97, 0xFF00), Dongle(Link(1), Battery(33, 1)));
     assert(ctx.out.size() == 1 && ctx.out[0].name == L"HyperX Pulsefire Haste 2 Wireless" && ctx.out[0].percent == 33);
+    assert(ctx.out[0].key == L"hyperx:0F98" && ctx.out[0].via == L"USB cable" && ctx.out[0].charging);
+    assert(ctx.IsClaimed(0x03F0, 0x0D97) && ctx.IsClaimed(0x03F0, 0x0F98));
+    // On the cable a link byte of 0 does not mean switched off: the battery is still read.
+    ctx = Poll(Collection(0x0D97, 0xFF00), Dongle(Link(0), Battery(41)));
+    assert((writes == std::vector<std::vector<BYTE>>{ kAskLink, kAskBattery }));
+    assert(ctx.out.size() == 1 && ctx.out[0].connected && ctx.out[0].percent == 41);
+    // Cable and dongle both present: one entry, from the cable; the dongle is not opened.
+    {
+        script = Dongle(Link(1), Battery(52));
+        pending.clear();
+        writes.clear();
+        PollContext both;
+        both.colls = { Collection(0x0F98, 0xFF00), Collection(0x0D97, 0xFF00) };
+        PollHyperX(both);
+        assert(both.out.size() == 1 && both.out[0].via == L"USB cable" && both.out[0].percent == 52);
+        assert((writes == std::vector<std::vector<BYTE>>{ kAskLink, kAskBattery }));
+    }
+    // The dongle answers FF .. while it wakes the mouse: the battery query is repeated until 51 02 arrives.
+    sequence = { { { 0x50, 0x02 }, { { Report(0xFF, 0x00) }, { kNoise1, Report(0xFF, 0x01) }, { Battery(66) } } } };
+    ctx = Poll(Collection(0x0F98, 0xFF00), { { { 0x52, 0x01 }, { Link(1) } } });
+    assert((writes == std::vector<std::vector<BYTE>>{ kAskLink, kAskBattery, kAskBattery, kAskBattery }));
+    assert(ctx.out.size() == 1 && ctx.out[0].percent == 66);
+    // At most 4 battery queries: a dongle that only ever answers FF leaves the level unknown.
+    sequence = { { { 0x50, 0x02 }, std::vector<Reports>(5, Reports{ Report(0xFF, 0x00) }) } };
+    ctx = Poll(Collection(0x0F98, 0xFF00), { { { 0x52, 0x01 }, { Link(1) } } });
+    assert(writes.size() == 5 && ctx.out.size() == 1 && ctx.out[0].connected && ctx.out[0].percent < 0);
+    sequence.clear();
     ctx = Poll(Collection(0x0F98, 0xFF00), Dongle(Link(1), Battery(34)));
     assert(ctx.out.size() == 1 && ctx.out[0].key == L"hyperx:0F98" && ctx.out[0].percent == 34);
     // 0F98 exactly as reported from hardware in PR #312: MI_02, FF00:0001, 64-byte input/output/feature reports.

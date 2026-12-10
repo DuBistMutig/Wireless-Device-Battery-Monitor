@@ -59,6 +59,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollZenith(ctx);
     PollDarmoshark(ctx);
     PollDarmosharkNrf(ctx);
+    PollWaizowlOgm(ctx);
     PollAtkSerial(ctx);  // before Kysona, which shares the ATK vendor id
     PollAtkMercury(ctx); // before Kysona, which must not send mouse queries to the Mercury receiver
     PollAtkKeyboard(ctx);
@@ -117,6 +118,8 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollMiscMice(ctx);
     PollFantech(ctx);
     PollRaigor(ctx);
+    PollDexp(ctx);  // exact 32C2:0027 match
+    PollSolakaka(ctx);  // exact ELAN 04F3:026E / 026F match
     PollRazerHeadsets(ctx);  // before the generic Razer driver, which shares the vendor id
     PollBarracudaPro(ctx);   // before the generic Razer driver as well
     PollHyperX(ctx);
@@ -166,7 +169,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollArmorX(ctx);  // claims 045E:0B12 so the Xbox fallback skips the dongle's fake "Full" (PR #145)
     PollXInput(ctx);
     PollUnsupported(ctx);  // menu only: "No battery info"
-    return ctx.out;
+    return DedupeByKey(std::move(ctx.out));
 }
 
 std::wstring DumpHidCollections() {

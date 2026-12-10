@@ -143,7 +143,9 @@ const XentaModel kXentaModels[] = {
     { 0xE5, L"Attack Shark V3 Pro", false },
     { 0x24, L"Attack Shark V6", false },
     { 0x08, L"Attack Shark X8 Pro", false },
+    { 0x47, L"IO Nova SE", false },  // "03 47 40 01 64" on 1D57:FA60, from issue #3350
     { 0x10, L"Attack Shark X6 / R1", true },  // level reported in tens (0-10)
+    { 0xB3, L"Press Play Atlas", true }, // level reported in tens (0-10)
 };
 
 struct XentaListener {

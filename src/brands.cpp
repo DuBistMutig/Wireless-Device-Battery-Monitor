@@ -28,6 +28,7 @@ const BrandStyle kBrands[] = {
     { Accent::Redragon,     L"Redragon",     { 230,   0,  18 }, { 192,   0,  15 } },  // #E60012
     { Accent::Wobkey,       L"Wobkey",       {  45,  96, 255 }, {  24,  63, 199 } },  // #2D60FF
     { Accent::Ardor,        L"Ardor",        { 228,   2,  44 }, { 189,   1,  36 } },  // logo #E4022C
+    { Accent::EightBitDo,   L"8BitDo",       { 214,  80, 220 }, { 160,  30, 170 } },  // purple-pink #D650DC
 };
 
 std::wstring Lower(std::wstring s) {
@@ -69,6 +70,7 @@ const KeyRule kKeys[] = {
     { L"endorfy:", Accent::Endorfy },
     { L"wobkey:", Accent::Wobkey },
     { L"xenta:", Accent::Ardor },
+    { L"8bitdo:", Accent::EightBitDo },
 };
 
 // Vendor ids that only one of these brands uses. Shared ones are left to the name check:
@@ -160,6 +162,8 @@ BrandColor AccentColor(Accent a, bool lightTaskbar) {
 }
 
 Accent BrandOf(const DeviceStatus& s) {
+    // 8BitDo's Xbox-licensed pads are read through the Xbox path ("xbox:" key) but keep their own brand.
+    if (s.vid == 0x2DC8) return Accent::EightBitDo;
     for (const auto& k : kKeys)
         if (StartsWith(s.key, k.prefix)) return k.a;
     std::wstring n = Lower(s.name);

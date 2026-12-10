@@ -1645,7 +1645,7 @@ HMENU BuildMenu(MenuIcons& icons, MenuContext& ctx) {
         CheckMenuRadioItem(sub, ID_STYLE_ICON, ID_STYLE_TRAY_PERCENT, checked, MF_BYCOMMAND);
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
         // Offered once MyDockFinder is running, or while it is chosen.
-        if (g_myFinder || FindWindowW(L"MyFinderApp", nullptr))
+        if (g_myFinder || widget::HasMyFinder())
             AppendMenuW(sub, MF_STRING | (g_myFinder ? MF_CHECKED : 0) | (g_wantWidget ? 0 : MF_GRAYED), ID_MODE_MYFINDER,
                         T(L"Show on MyDockFinder (experimental)"));
         AppendMenuW(display, MF_POPUP, (UINT_PTR)sub, T(L"Battery style"));

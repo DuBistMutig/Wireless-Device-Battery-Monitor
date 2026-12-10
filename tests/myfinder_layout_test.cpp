@@ -37,5 +37,16 @@ int main() {
     std::fill(image.begin(), image.end(), 0);
     for (int x = 500; x <= 620; x += 24) glyph(x, 0xff0000);
     assert(myfinder::GlyphForeground(image.data(), w, h, 496) == myfinder::Foreground::Unknown);
+    std::fill(image.begin(), image.end(), 0);
+    for (int x = 500; x <= 620; x += 24) glyph(x, 0xff101010);
+    assert(myfinder::GroupLeft(image.data(), w, h, 24) == 496);
+    assert(myfinder::GlyphForeground(image.data(), w, h, 496) == myfinder::Foreground::Dark);
+    std::fill(image.begin(), image.end(), 0);
+    for (int x = 500; x <= 620; x += 24) glyph(x, 0xffffffff);
+    assert(myfinder::GroupLeft(image.data(), w, h, 24) == 496);
+    assert(myfinder::GlyphForeground(image.data(), w, h, 496) == myfinder::Foreground::Light);
+    std::fill(image.begin(), image.end(), 0);
+    for (int x = 500; x <= 620; x += 24) glyph(x, 0xffff0000);
+    assert(myfinder::GlyphForeground(image.data(), w, h, 496) == myfinder::Foreground::Unknown);
     puts("MyFinder layout and glyph color: all checks passed");
 }

@@ -259,6 +259,35 @@ void PollRazer(PollContext& ctx) {
                 lastGood[pid] = { c->path, s };
             }
             addReading(s, vid, pid);
+            // A mouse on its own dongle is a separate USB device and is read there.
+            // Ask this keyboard receiver only when that device is absent: then the mouse is paired here.
+            // 0x1F (0x3F on older mice). 0x3F aliases 0x1F when both reply.
+            auto separateMouse = [&](USHORT keyboardPid) {
+                for (const auto& col : ctx.colls) {
+                    if (col.vid != 0x1532 || col.pid == keyboardPid) continue;
+                    if (Kind(ctx.colls, col.vid, col.pid) == DeviceKind::Mouse) return true;
+                }
+                return false;
+            };
+            if (keyboardTid == 0x9F && !separateMouse(pid)) {
+                for (BYTE mt : { (BYTE)0x1F, (BYTE)0x3F }) {
+                    std::vector<BYTE> margs;
+                    Rz mr = Command(d, mt, 0x07, 0x80, 0x02, margs);
+                    if (mr == Rz::Offline || mr == Rz::NoReply) break;
+                    if (mr != Rz::Ok || margs.size() < 2) continue;
+                    DeviceStatus m;
+                    m.key = L"razer:" + Hex4(pid) + (mt == 0x1F ? L":1F" : L":3F");
+                    m.name = L"Razer mouse";
+                    m.kind = DeviceKind::Mouse;
+                    m.via = L"Razer receiver";
+                    m.graceSec = 120;
+                    m.percent = Clamp100((margs[1] * 100 + 127) / 255);
+                    std::vector<BYTE> ch;
+                    if (Command(d, mt, 0x07, 0x84, 0x02, ch) == Rz::Ok && ch.size() > 1) m.charging = ch[1] == 1;
+                    addReading(m, vid, pid);
+                    break;
+                }
+            }
             break;
         }
     }

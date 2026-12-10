@@ -1,6 +1,6 @@
 // HyperX wireless headsets and Pulsefire Haste 2 / Dart mice (HP VID 03F0, older Kingston VID 0951).
-// Protocols: Pulsefire Haste 2 Core Wireless (03F0:0AB5), Haste 2 Wireless (03F0:0F98) and Haste 2 Mini (03F0:0DA0)
-// verified on hardware, see HasteWireless;
+// Protocols: Pulsefire Haste 2 Core Wireless (03F0:0AB5), Haste 2 Wireless (03F0:0F98, cable 03F0:0D97) and Haste 2
+// Mini (03F0:0DA0) verified on hardware, see HasteWireless;
 // Cloud III Wireless verified on hardware (03F0:0C9D) and github.com/Medprj/HyperXWM;
 // Cloud III S from github.com/LennardKittner/HyperHeadset; Cloud Stinger Core from
 // github.com/davidsantanaalves/HyperBatteryMonitor (also Cloud Core Wireless DTS 0951:173F, verified on hardware);
@@ -164,20 +164,41 @@ bool HasteOriginal(const HidColl& c, DeviceStatus& s) {
 // Cloud Alpha 2, on the dongle's vendor collection (interface 2). 64-byte reports.
 // From github.com/PMarinov1994/ngenuity-linux-cli (Haste 2 Wireless). Verified on a Core Wireless (03F0:0AB5), on
 // a Haste 2 Wireless (03F0:0F98, MI_02 FF00:0001, 64-byte reports; level matched NGENUITY, PR #312 by uzumakiprime)
-// and on a Haste 2 Mini (03F0:0DA0, level matches NGENUITY); the 0D97 dongle is untested. Protocol notes:
+// and on a Haste 2 Mini (03F0:0DA0, level matches NGENUITY). 03F0:0D97 is the Haste 2 Wireless on its USB cable
+// (issue #376, read on hardware by the reporter): same queries, the mouse is always linked. Protocol notes:
 // docs/hyperx_haste_2.md.
+constexpr USHORT kHaste2Dongle = 0x0F98;
+constexpr USHORT kHaste2Cable = 0x0D97;
+
 bool HasteWireless(const HidColl& c, DeviceStatus& s) {
+    const bool wired = c.pid == kHaste2Cable;
     HidDev d;
     if (!d.Open(c)) return false;
     auto q = [&](BYTE cmd, BYTE sub, std::vector<BYTE>& r) {
         return Query(d, { cmd, sub }, r, 1000, [cmd, sub](const std::vector<BYTE>& r) { return r.size() >= 8 && r[0] == cmd + 1 && r[1] == sub; });
     };
+    // While the dongle wakes the mouse over the air it answers the battery query with an FF .. report and
+    // sends no battery reply until the query is repeated (issue #376): ask up to 4 times.
+    auto battery = [&](std::vector<BYTE>& r) {
+        for (int i = 0; i < 4; i++) {
+            bool waking = false;
+            bool got = Query(d, { 0x50, 0x02 }, r, 1000, [&waking](const std::vector<BYTE>& r) {
+                if (!r.empty() && r[0] == 0xFF) return waking = true;
+                return r.size() >= 8 && r[0] == 0x51 && r[1] == 0x02;
+            });
+            if (got && !waking) return r[2] <= 100;
+            if (!got) return false;
+            Sleep(30);
+        }
+        return false;
+    };
     std::vector<BYTE> r;
     // After a reconnect the dongle floods the channel with unrelated reports (44 xx, 45 xx, FB xx) and the
     // link reply can miss the time limit, so a missing link reply is not an error: the battery query decides.
+    // On the cable the mouse is always there, whatever the link byte says.
     bool linkKnown = q(0x52, 0x01, r);
-    bool linked = !linkKnown || r[2] != 0;
-    bool gotBattery = linked && q(0x50, 0x02, r) && r[2] <= 100;
+    bool linked = wired || !linkKnown || r[2] != 0;
+    bool gotBattery = linked && battery(r);
     if (!linkKnown && !gotBattery) return false;
 
     // For about 5 s after it powers on the mouse reports 40% instead of its real level (measured 2026-11-17 on
@@ -192,10 +213,12 @@ bool HasteWireless(const HidColl& c, DeviceStatus& s) {
     polled = true;
     bool settled = now - linkUpAt >= kSettleMs;
 
-    s = Base(c.pid, c.pid == 0x0AB5 ? L"HyperX Pulsefire Haste 2 Core Wireless"
+    // The cable reading keeps the dongle's key, so the history continues while the mouse charges.
+    s = Base(wired ? kHaste2Dongle : c.pid, c.pid == 0x0AB5 ? L"HyperX Pulsefire Haste 2 Core Wireless"
                  : c.pid == 0x0DA0 ? L"HyperX Pulsefire Haste 2 Mini"
                  : L"HyperX Pulsefire Haste 2 Wireless");
     s.kind = DeviceKind::Mouse;
+    if (wired) s.via = L"USB cable";
     s.connected = linked;
     if (gotBattery && settled) {  // an unsettled reading stays unknown, so the tray keeps the last value dimmed
         s.percent = r[2];
@@ -357,9 +380,9 @@ const Model kModels[] = {
     { 0x03F0, { 0x028E, 0x048E }, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.usage() == 0x0001 && c.inLen() >= 65 && c.outLen() >= 65;
     }, HasteOriginal },
-    // Pulsefire Haste 2 Wireless (0F98 tested, 0D97 untested), Haste 2 Core Wireless (0AB5 tested) and Haste 2 Mini
-    // (0DA0 tested) dongles.
-    { 0x03F0, { 0x0AB5, 0x0D97, 0x0F98, 0x0DA0 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
+    // Pulsefire Haste 2 Wireless dongle (0F98) and cable (0D97, listed first so the cable wins when both are
+    // present), Haste 2 Core Wireless (0AB5) and Haste 2 Mini (0DA0) dongles; all read on hardware.
+    { 0x03F0, { 0x0AB5, kHaste2Cable, kHaste2Dongle, 0x0DA0 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
     // Pulsefire Dart dongle (Kingston): vendor collection FF00:0001 on MI_02, 65-byte reports on Windows.
     { 0x0951, { 0x16E1 }, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.outLen() >= 2 && c.inLen() >= 6;
@@ -380,7 +403,12 @@ void PollHyperX(PollContext& ctx) {
             if (ctx.IsClaimed(m.vid, pid)) continue;
             for (const HidColl* c : ctx.Find(m.vid, pid, m.accept)) {
                 DeviceStatus s;
-                if (m.poll(*c, s)) { ctx.Add(s, m.vid, pid); break; }
+                if (m.poll(*c, s)) {
+                    ctx.Add(s, m.vid, pid);
+                    // Mouse on its cable: the dongle would only list it again (switched off), under the same key.
+                    if (m.vid == 0x03F0 && pid == kHaste2Cable) ctx.Claim(0x03F0, kHaste2Dongle);
+                    break;
+                }
             }
         }
     }

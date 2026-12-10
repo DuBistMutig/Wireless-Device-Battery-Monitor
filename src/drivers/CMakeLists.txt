@@ -26,6 +26,7 @@ set(WB_PORTABLE_DRIVERS
     dareu.cpp
     darkrim.cpp
     darmoshark.cpp
+    dexp.cpp
     eightbitdo.cpp
     endgame.cpp
     endgame_we.cpp
@@ -85,6 +86,7 @@ set(WB_PORTABLE_DRIVERS
     scyrox.cpp
     semico.cpp
     sinowealth_receiver.cpp
+    solakaka.cpp
     sonix.cpp
     sprime.cpp
     steam_controller.cpp

@@ -121,6 +121,7 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollZenith(ctx);
     PollDarmoshark(ctx);
     PollDarmosharkNrf(ctx);
+    PollWaizowlOgm(ctx);
     PollAtkSerial(ctx);  // before Kysona, which shares the ATK vendor id
     PollAtkMercury(ctx); // before Kysona, which must not send mouse queries to the Mercury receiver
     PollAtkKeyboard(ctx);
@@ -177,6 +178,8 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollMiscMice(ctx);
     PollFantech(ctx);
     PollRaigor(ctx);
+    PollDexp(ctx);  // exact 32C2:0027 match
+    PollSolakaka(ctx);  // exact ELAN 04F3:026E / 026F match
     PollRazerHeadsets(ctx);  // before the generic Razer driver, which shares the vendor id
     PollBarracudaPro(ctx);   // before the generic Razer driver as well
     PollHyperX(ctx);
@@ -196,25 +199,12 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollPlantronics(ctx);
     PollCorsair(ctx);
     PollCoolerMaster(ctx);
-    PollPlayStation(ctx);
-    PollSwitchPro(ctx);
-    PollSteamController(ctx);
-    PollGameSir(ctx);
-    PollFlydigi(ctx);
-    PollGameSirCyclone(ctx);
-    PollGameSirSapjoy(ctx);  // Tarantula Pro / NovaPro: SAPJoy device info on FF A0 (Nova and Cyclone 2 above keep their ids)
-    Poll8BitDo(ctx);
-    PollBeitong(ctx);  // before the XInput fallback, which only sees the receiver as wired
-    PollGalaxyBuds(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
-    PollNothingEar(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
-    PollMoondrop(ctx);
-    PollDarkrim(ctx);
-    PollAlienware(ctx);
-    PollMaono(ctx);  // MAONO PD200W receiver (352F:040E), experimental battery query
-    PollPressPlayIcarus(ctx);
-    PollHeadsetControl(ctx);
-    PollLinuxPower(ctx);  // /sys power_supply, UPower, BlueZ and generic HID battery fallbacks
-    return ctx.out;
+    PollFinalmouse(ctx);     // UltralightX / Starlight X dongles
+    PollLamzu(ctx);          // LAMZU wireless mice
+    PollAula(ctx);           // AULA / MCHOSE wireless keyboards
+    PollNinjutso(ctx);       // Sora V2 / Ten on their 1K receivers
+    PollRapoo(ctx);          // Rapoo VT gaming mice (passive status reports)
+    return DedupeByKey(std::move(ctx.out));
 }
 
 std::wstring DumpHidCollections() {

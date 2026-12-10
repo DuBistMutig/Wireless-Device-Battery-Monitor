@@ -214,11 +214,15 @@ inline bool IsSingleBatteryModel(uint16_t model) {
         case 0x2010:  // Beats Flex
         case 0x2017:  // Beats Studio Pro
         case 0x2025:  // Beats Solo 4
+        case 0x201A:  // Beats Pill (2024), a speaker (issue #4221)
             return true;
         default:
             return false;
     }
 }
+
+// Apple / Beats Bluetooth speakers, shown with the speaker icon instead of the headset one.
+inline bool IsSpeakerModel(uint16_t model) { return model == 0x201A; }  // Beats Pill (2024)
 
 inline bool ParseProximityTlv(const uint8_t* d, size_t n, Advert& a) {
     // d[1] == 0x19 (25 bytes following) and d[2] == 0x01 (paired status mode; 0x00 is pairing mode).

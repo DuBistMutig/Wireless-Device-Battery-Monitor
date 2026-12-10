@@ -55,8 +55,9 @@ IRawGameControllerStatics* Statics() {
 }
 
 // Vendors whose controllers report a real battery through Windows.Gaming.Input:
-// Microsoft, and GameSir in Xbox (GIP) mode (e.g. G7 Pro on its receiver, 3537:105E).
-bool WgiVendor(UINT16 vid) { return vid == 0x045E || vid == 0x3537; }
+// Microsoft, GameSir in Xbox (GIP) mode (e.g. G7 Pro on its receiver, 3537:105E), and 8BitDo's
+// Xbox-licensed pads (Ultimate 3 Controller for Xbox, 2DC8:2072, whose receiver has no HID interface).
+bool WgiVendor(UINT16 vid) { return vid == 0x045E || vid == 0x3537 || vid == 0x2DC8; }
 
 // Adds Xbox controllers with a real percentage. Returns how many were added; `thirdParty` counts
 // the non-Microsoft ones among them.
@@ -105,6 +106,8 @@ int PollWgi(PollContext& ctx, int& thirdParty) {
                 }
                 // GIP reports a generic "Xbox One Game Controller" for third-party pads.
                 if (vid == 0x3537) s.name = L"GameSir controller";
+                if (vid == 0x2DC8)
+                    s.name = pid == 0x2072 ? L"8BitDo Ultimate 3 Controller for Xbox" : L"8BitDo controller";
                 s.kind = DeviceKind::Gamepad;
                 s.via = L"Xbox Wireless / Bluetooth";
                 s.percent = Clamp100(r * 100 / f);

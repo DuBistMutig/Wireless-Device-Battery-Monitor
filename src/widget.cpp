@@ -1699,7 +1699,7 @@ void ShowCard(HWND strip, int item) {
                                  WS_POPUP, 0, 0, 1, 1, g_notify, nullptr, g_inst, nullptr);
         if (!g_card) return;
     }
-    HWND bar = GetParent(strip);
+    HWND bar = strip == g_wnd ? g_taskbar : GetParent(strip);
     g_dpiBar = bar;  // Px() at the DPI of the monitor the strip is on
 
     Rgb bg = g_light ? Rgb{ 249, 249, 249 } : Rgb{ 44, 44, 44 };
@@ -2102,6 +2102,49 @@ HWND ExplorerTaskbar() {
     return nullptr;
 }
 
+// Docks such as MyDockFinder can hide Shell_TrayWnd via cloak, zero alpha or moving it off-screen
+// while leaving WS_VISIBLE set; native auto-hide still overlaps the monitor by a 2 px edge.
+bool IsTaskbarShown(HWND tb) {
+    if (!tb || !IsWindowVisible(tb)) return false;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(tb, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0)
+        return false;
+    if (GetWindowLongW(tb, GWL_EXSTYLE) & WS_EX_LAYERED) {
+        BYTE alpha = 255;
+        DWORD flags = 0;
+        if (GetLayeredWindowAttributes(tb, nullptr, &alpha, &flags) && (flags & LWA_ALPHA) && alpha <= 1)
+            return false;
+    }
+    RECT r{};
+    if (!GetWindowRect(tb, &r) || r.right - r.left < 8 || r.bottom - r.top < 8) return false;
+    MONITORINFO mi{ sizeof(mi) };
+    RECT inter{};
+    if (GetMonitorInfoW(MonitorFromWindow(tb, MONITOR_DEFAULTTONEAREST), &mi) &&
+        !IntersectRect(&inter, &r, &mi.rcMonitor))
+        return false;
+    return true;
+}
+
+bool IsValidFinderBar(HWND w) {
+    if (!w || !IsWindow(w) || !IsWindowVisible(w) || IsIconic(w)) return false;
+    RECT r{};
+    if (!GetWindowRect(w, &r)) return false;
+    int bw = r.right - r.left, bh = r.bottom - r.top;
+    return bw >= 8 && bw <= 16384 && bh >= 4 && bh <= 256;
+}
+
+HWND FindMyFinderBar() {
+    HWND primary = nullptr, fallback = nullptr;
+    HMONITOR mainMon = MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+    for (HWND w = FindWindowExW(nullptr, nullptr, L"MyFinderApp", nullptr); w;
+         w = FindWindowExW(nullptr, w, L"MyFinderApp", nullptr)) {
+        if (!IsValidFinderBar(w)) continue;
+        if (!fallback) fallback = w;
+        if (!primary && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) == mainMon) primary = w;
+    }
+    return primary ? primary : fallback;
+}
+
 }  // namespace
 
 namespace widget {
@@ -2112,14 +2155,16 @@ void SetMyFinder(bool on) {
     g_myFinder = on;
 }
 
+bool HasMyFinder() { return FindMyFinderBar() != nullptr; }
+
 wchar_t DeviceGlyph(DeviceKind kind, bool bluetooth) { return Glyph(kind, bluetooth); }
 
 bool Create(HINSTANCE inst, HWND notifyWnd, UINT clickMsg, bool lightTheme) {
     Destroy();
-    g_taskbar = g_myFinder ? FindWindowW(L"MyFinderApp", nullptr) : ExplorerTaskbar();
+    g_taskbar = g_myFinder ? FindMyFinderBar() : ExplorerTaskbar();
     // A taskbar that another program has hidden (e.g. a dock that replaces it) would carry the strip
     // out of sight: report failure so the caller shows tray icons instead, and tries again later.
-    if (!g_taskbar || (!g_myFinder && !IsWindowVisible(g_taskbar))) {
+    if (!g_taskbar || (!g_myFinder && !IsTaskbarShown(g_taskbar))) {
         g_taskbar = nullptr;
         return false;
     }
@@ -2213,13 +2258,19 @@ void Destroy() {
 
 bool Alive() {
     if (!(g_wnd && IsWindow(g_wnd) && g_taskbar && IsWindow(g_taskbar) && (!g_myFinder || g_compositionReady))) return false;
-    if (g_myFinder) return true;
+    if (g_myFinder) {
+        if (!IsValidFinderBar(g_taskbar)) {
+            HWND better = FindMyFinderBar();
+            if (better && better != g_taskbar) return false;
+        }
+        return true;
+    }
     // The strip is a child of Explorer's taskbar, so it is invisible whenever the taskbar is hidden
     // (RustyFiles' dock mode and similar taskbar replacements hide it with SWP_HIDEWINDOW). Once it has
     // stayed hidden for a moment, report the strip as gone so Reconcile() falls back to tray icons,
     // which such docks show. Auto-hide keeps the window visible (it only slides away), so it is unaffected.
     static ULONGLONG hiddenSince = 0;
-    if (IsWindowVisible(g_taskbar)) {
+    if (IsTaskbarShown(g_taskbar)) {
         hiddenSince = 0;
         return true;
     }
