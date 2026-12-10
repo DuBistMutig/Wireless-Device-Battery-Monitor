@@ -198,3 +198,4 @@ void PollGenericHid(PollContext &ctx);
 void PollBluetooth(PollContext &ctx);
 void PollXInput(PollContext &ctx);
 void PollMaono(PollContext &ctx);
+void PollMl903Nearlink(PollContext &ctx);
