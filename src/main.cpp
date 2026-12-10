@@ -27,6 +27,7 @@
 #include "hid_listener.h"
 #include "alert_rules.h"
 #include "devices.h"
+#include "drivers/drivers.h"
 #include "battery_history.h"
 #include "battery_intelligence.h"
 #include "dashboard.h"
@@ -52,6 +53,7 @@ constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_RESULTS = WM_APP + 2;
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 3;
 constexpr UINT WM_DEVICE_EVENT = WM_APP + 4;  // lParam: ms to wait before polling (PR #535)
+constexpr UINT WM_WIDGET_HOVER = WM_APP + 5;  // pointer entered the taskbar level strip
 constexpr UINT_PTR TIMER_DEBOUNCE = 1;
 constexpr UINT_PTR TIMER_WIDGET = 2;
 constexpr UINT_PTR TIMER_ALERT_ICON = 3;
@@ -1190,7 +1192,7 @@ void Reconcile() {
     bool wasAlive = widget::Alive();
     // Keep, create or remove the strip.
     bool alive = g_wantWidget && !emptyToTray && wasAlive;
-    if (g_wantWidget && !emptyToTray && !alive) alive = widget::Create(g_inst, g_hwnd, WM_WIDGET_CLICK, g_lightTaskbar);
+    if (g_wantWidget && !emptyToTray && !alive) alive = widget::Create(g_inst, g_hwnd, WM_WIDGET_CLICK, WM_WIDGET_HOVER, g_lightTaskbar);
     if (!g_wantWidget || emptyToTray) widget::Destroy();
     // Stays in widget mode while swapped, so device icons are not added to the tray in between.
     bool useWidget = alive || emptyToTray;
@@ -2278,11 +2280,32 @@ void TracePoll(const std::vector<DeviceStatus>& v) {
     fclose(f);
 }
 
+// Skip HID polling while idle: HID reads reset the display idle timer. Entering and leaving idle
+// are checked in 1 s slices. Opt out with HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
+constexpr DWORD IDLE_SKIP_MS = 30 * 1000;
+static bool g_idleAwarePolling = true;
+
+// Gamepad activity does not update GetLastInputInfo(), so include XInput state changes.
+DWORD SessionIdleMs() {
+    LASTINPUTINFO lii = { sizeof(lii) };
+    DWORD last = GetLastInputInfo(&lii) ? lii.dwTime : 0;
+    const DWORD pad = LastGamepadActivityTick();
+    if (pad && (!last || (LONG)(pad - last) > 0)) last = pad;
+    return last ? GetTickCount() - last : 0;
+}
+
 DWORD WINAPI Worker(LPVOID) {
     refresh_policy::Monitor monitor;
     monitor.BeginStartup();
     HANDLE events[2] = { g_stopEvt, g_refreshEvt };
     for (;;) {
+        if (g_idleAwarePolling && !g_demo && SessionIdleMs() >= IDLE_SKIP_MS) {
+            // Wait on stop/refresh with a 1 s cap: hover and explicit Refresh break out at once,
+            // and plain user activity is noticed within a second.
+            const DWORD idleWait = WaitForMultipleObjects(2, events, FALSE, 1000);
+            if (idleWait == WAIT_OBJECT_0) return 0;
+            continue;
+        }
         AcquireSRWLockExclusive(&g_monitorLock);
         refresh_policy::Mode request = std::exchange(g_monitorRequest, refresh_policy::Mode::Idle);
         std::set<std::wstring> keys = std::move(g_monitorKeys);
@@ -2295,9 +2318,29 @@ DWORD WINAPI Worker(LPVOID) {
         TracePoll(*v);
         DWORD delay = monitor.DelayAfterPoll(*v, g_pollIntervalMs);
         if (!PostMessageW(g_hwnd, WM_RESULTS, 0, (LPARAM)v)) delete v;
-        DWORD wait = WaitForMultipleObjects(2, events, FALSE, delay);
-        if (wait == WAIT_OBJECT_0) return 0;
-        monitor.OnWaitFinished(wait == WAIT_TIMEOUT);
+        // Idle-aware mode slices the active wait too: a user who stops right after a poll must
+        // be noticed within 1 s, otherwise that scheduled poll could wake the display again.
+        DWORD remaining = delay;
+        for (;;) {
+            const DWORD slice = (g_idleAwarePolling && !g_demo && remaining > 1000) ? 1000 : remaining;
+            const DWORD wait = WaitForMultipleObjects(2, events, FALSE, slice);
+            if (wait == WAIT_OBJECT_0) return 0;
+            if (wait == WAIT_OBJECT_0 + 1) {
+                monitor.OnWaitFinished(false);  // explicit refresh arrived early
+                break;
+            }
+            if (g_idleAwarePolling && !g_demo) {
+                remaining -= slice;
+                if (remaining == 0) {
+                    monitor.OnWaitFinished(true);
+                    break;
+                }
+                if (SessionIdleMs() >= IDLE_SKIP_MS) break;  // go idle before the scheduled poll
+            } else {
+                monitor.OnWaitFinished(true);
+                break;
+            }
+        }
     }
 }
 
@@ -2339,6 +2382,16 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             std::vector<TrayEntry*> shown = OrderedEntries(true);
             if (wp && wp <= shown.size()) ShowHistory(shown[wp - 1]->st.key);
             else ShowMenu();
+            return 0;
+        }
+        case WM_WIDGET_HOVER: {
+            // Pointer just entered the strip: refresh levels instead of waiting for the next poll.
+            static DWORD lastHoverRefresh = 0;
+            const DWORD now = GetTickCount();
+            if (now - lastHoverRefresh >= 2000) {
+                lastHoverRefresh = now;
+                SetEvent(g_refreshEvt);
+            }
             return 0;
         }
         case WM_ENDSESSION:  // sign-out / shutdown / installer restart manager
@@ -2701,6 +2754,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_refreshEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_stopEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_wantWidget = LoadWidgetMode();
+    g_idleAwarePolling = LoadBoolSetting(L"IdleAwarePolling", true);
     g_myFinder = LoadBoolSetting(L"MyFinderWidget", false);
     widget::SetMyFinder(g_myFinder);
     g_hideLastKnown = LoadHideLastKnown();
@@ -2755,7 +2809,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     UpdatePlaceholder();  // something to click on until the first poll finishes
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
-    if (!g_demo) {
+    // The event listener keeps a ReadFile pending on HID interrupt IN pipes. Windows counts those
+    // reads as user input, so a listener can keep the display awake forever and even prevent the
+    // idle threshold from ever being reached. With idle-aware polling on, rely on device arrival
+    // notifications, the periodic worker and explicit refresh instead.
+    if (!g_demo && !g_idleAwarePolling) {
         g_sources.push_back(std::make_unique<HidEventListener>(HidEventDecoders()));
         for (auto& src : g_sources) src->Start(g_refreshSink);
     }
