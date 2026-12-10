@@ -2005,7 +2005,7 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
             if (cmd >= ID_UNSUPPORTED_FIRST && cmd < ID_UNSUPPORTED_FIRST + g_unsupported.size()) {
                 CopyText(UnsupportedReport(g_unsupported[cmd - ID_UNSUPPORTED_FIRST]));
                 // One click, one paste: the issue form opens with the info already in the clipboard.
-                ShellExecuteW(nullptr, L"open", L"https://github.com/DuBistMutig/wireless-battery/issues/new?template=device-request.yml",
+                ShellExecuteW(nullptr, L"open", L"https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/new?template=device-request.yml",
                               nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd >= ID_LIMIT_FIRST && cmd < ID_LIMIT_FIRST + (UINT)alerts::kChargeLimitCount) {
                 SetChargeLimit(alerts::kChargeLimits[cmd - ID_LIMIT_FIRST]);
