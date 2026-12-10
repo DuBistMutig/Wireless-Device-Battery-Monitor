@@ -1,4 +1,3 @@
-
 // Thunderobot ML903 NearLink (369B:0024), hardware-tested.
 //
 // Read-only battery query on FFA0:0002:
@@ -67,9 +66,9 @@ void PollMl903Nearlink(PollContext& ctx) {
 
         DeviceStatus s;
         s.key = L"thunderobot:ml903:nearlink";
-        s.name = L"雷神 ML903";
+        s.name = L"Thunderobot ML903";
         s.kind = DeviceKind::Mouse;
-        s.via = L"NearLink (星闪)";
+        s.via = L"NearLink receiver";
         s.asleep = true;
         s.graceSec = 1800;
 
