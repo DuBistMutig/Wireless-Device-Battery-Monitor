@@ -110,6 +110,7 @@ enum MenuId : UINT {
     ID_UPDATE = 200, ID_AUTO_UPDATE,
     ID_LANG_AUTO = 400, ID_LANG_ADD, ID_LANG_FIRST,  // "Language": ID_LANG_FIRST + 0..63
     ID_MONITOR_ALL = 300, ID_MONITOR_MAIN, ID_MONITOR_FIRST,  // "Show the widget on": ID_MONITOR_FIRST + 0..31
+    ID_UNSUPPORTED_FIRST = 2000,  // "No battery info": ID_UNSUPPORTED_FIRST + index copies that device's info
     ID_DEVICE_FIRST = 1000
 };
 constexpr UINT ID_NOW_PLAYING = 830;  // "Show what is playing on the taskbar" (Display settings)
@@ -250,7 +251,59 @@ struct TrayEntry {
     bool chargeLoaded = false;
 };
 std::map<std::wstring, TrayEntry> g_entries;
-std::vector<std::wstring> g_unsupported;  // seen wireless mice / keyboards without a battery driver, menu only (PR #2463)
+
+// The text the "No battery info" menu copies, shaped like the GitHub device-request form.
+std::wstring UnsupportedReport(const DeviceStatus& status) {
+    std::wstring vid, pid;
+    if (status.key.compare(0, 12, L"unsupported:") == 0) {
+        std::wstring ids = status.key.substr(12);
+        size_t colon = ids.find(L':');
+        if (colon != std::wstring::npos) {
+            vid = ids.substr(0, colon);
+            pid = ids.substr(colon + 1);
+        }
+    }
+    std::wstring name = status.name;
+    size_t suffix = name.rfind(L" (");
+    if (suffix != std::wstring::npos && !name.empty() && name.back() == L')') name = name.substr(0, suffix);
+    const wchar_t* kind = L"other";
+    switch (status.kind) {
+        case DeviceKind::Mouse: kind = L"mouse"; break;
+        case DeviceKind::Keyboard: kind = L"keyboard"; break;
+        case DeviceKind::Headset: kind = L"headset"; break;
+        case DeviceKind::Gamepad: kind = L"controller"; break;
+        default: break;
+    }
+    std::wstring text = L"Device: " + name + L"\nType: " + kind + L"\nIDs " + vid + L":" + pid + L"\nHID: ";
+    bool first = true;
+    for (const auto& collection : EnumHid()) {
+        if (Hex4(collection.vid) != vid || Hex4(collection.pid) != pid) continue;
+        wchar_t line[96];
+        swprintf(line, 96, L"%sif%d %04X:%04X %u/%u/%u", first ? L"" : L", ", collection.iface, collection.page(),
+                 collection.usage(), collection.inLen(), collection.outLen(), collection.featLen());
+        text += line;
+        first = false;
+    }
+    if (first) text += L"(no HID collections found)";
+    return text;
+}
+
+void CopyText(const std::wstring& text) {
+    if (!OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* target = GlobalLock(memory)) {
+            memcpy(target, text.c_str(), bytes);
+            GlobalUnlock(memory);
+            if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+        } else {
+            GlobalFree(memory);
+        }
+    }
+    CloseClipboard();
+}
+std::vector<DeviceStatus> g_unsupported;  // seen wireless mice / keyboards without a battery driver, menu only (PR #2463)
 std::map<std::wstring, alerts::LowLatch> g_alertLatches;  // survive transient removal of a device
 bool g_alertIconAdded = false;  // short-lived tray icon for widget-mode notifications
 bool g_placeholder = false;
@@ -1608,7 +1661,7 @@ void OnResults(std::vector<DeviceStatus>& results) {
     if (dashboard::IsOpen()) dashboard::UpdateDevices(results, battery_history::GetStore());
     g_unsupported.clear();
     results.erase(std::remove_if(results.begin(), results.end(), [](const DeviceStatus& s) {
-                      if (s.unsupported) g_unsupported.push_back(s.name);
+                      if (s.unsupported) g_unsupported.push_back(s);
                       return s.unsupported;
                   }), results.end());
     for (auto& s : results) SmoothCharging(s);
@@ -2571,8 +2624,10 @@ HMENU BuildMenu(MenuIcons& icons, MenuContext& ctx) {
     }
     if (!g_unsupported.empty()) {  // detected, but no driver reads their battery (PR #2463)
         HMENU un = CreatePopupMenu();
-        for (auto& n : g_unsupported) AppendMenuW(un, MF_STRING | MF_GRAYED, 0, n.c_str());
+        for (size_t index = 0; index < g_unsupported.size(); index++)
+            AppendMenuW(un, MF_STRING, ID_UNSUPPORTED_FIRST + (UINT)index, g_unsupported[index].name.c_str());
         AppendMenuW(un, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(un, MF_STRING | MF_GRAYED, 0, T(L"Click a device to copy its info and open the request form"));
         AppendMenuW(un, MF_STRING, ID_REPORT, T(L"Request support for a device..."));
         std::wstring title = TF(L"No battery info ({count})", { { L"count", std::to_wstring(g_unsupported.size()) } });
         AppendMenuW(m, MF_POPUP, (UINT_PTR)un, title.c_str());
@@ -3023,7 +3078,9 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
         case ID_REPORT_BUG: {
             std::vector<DeviceStatus> devices;
             for (auto& [k, e] : g_entries) devices.push_back(e.st);
-            report::ShowBug(g_inst, g_hwnd, std::move(devices), g_unsupported);
+            std::vector<std::wstring> unsupported;
+            for (const auto& s : g_unsupported) unsupported.push_back(s.name);
+            report::ShowBug(g_inst, g_hwnd, std::move(devices), std::move(unsupported));
             break;
         }
         case ID_UPDATE: updates::Activate(g_hwnd); break;
@@ -3040,7 +3097,12 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
                 if (PromptTaskbarOffset(g_hwnd, LoadTaskbarOffset(), px)) SetTaskbarOffset(px);
                 break;
             }
-            if (cmd >= ID_LIMIT_FIRST && cmd < ID_LIMIT_FIRST + (UINT)alerts::kChargeLimitCount) {
+            if (cmd >= ID_UNSUPPORTED_FIRST && cmd < ID_UNSUPPORTED_FIRST + g_unsupported.size()) {
+                CopyText(UnsupportedReport(g_unsupported[cmd - ID_UNSUPPORTED_FIRST]));
+                // One click, one paste: the issue form opens with the info already in the clipboard.
+                ShellExecuteW(nullptr, L"open", L"https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/new?template=device-request.yml",
+                              nullptr, nullptr, SW_SHOWNORMAL);
+            } else if (cmd >= ID_LIMIT_FIRST && cmd < ID_LIMIT_FIRST + (UINT)alerts::kChargeLimitCount) {
                 SetChargeLimit(alerts::kChargeLimits[cmd - ID_LIMIT_FIRST]);
             } else if (cmd >= ID_DEFAULT_ALERT_FIRST && cmd < ID_DEFAULT_ALERT_FIRST + (UINT)alerts::kThresholdCount) {
                 SetDefaultThreshold(alerts::kThresholds[cmd - ID_DEFAULT_ALERT_FIRST]);
