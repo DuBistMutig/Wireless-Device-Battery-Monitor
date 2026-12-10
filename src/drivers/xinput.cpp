@@ -10,6 +10,7 @@
 #define ____FIReference_1_boolean_INTERFACE_DEFINED__
 #endif
 #include "drivers.h"
+#include "wgi_battery.h"
 
 #include <roapi.h>
 #include <winstring.h>
@@ -54,11 +55,6 @@ IRawGameControllerStatics* Statics() {
     return statics;
 }
 
-// Vendors whose controllers report a real battery through Windows.Gaming.Input:
-// Microsoft, GameSir in Xbox (GIP) mode (e.g. G7 Pro on its receiver, 3537:105E), and 8BitDo's
-// Xbox-licensed pads (Ultimate 3 Controller for Xbox, 2DC8:2072, whose receiver has no HID interface).
-bool WgiVendor(UINT16 vid) { return vid == 0x045E || vid == 0x3537 || vid == 0x2DC8; }
-
 // Adds Xbox controllers with a real percentage. Returns how many were added; `thirdParty` counts
 // the non-Microsoft ones among them.
 int PollWgi(PollContext& ctx, int& thirdParty) {
@@ -79,7 +75,7 @@ int PollWgi(PollContext& ctx, int& thirdParty) {
         if (ctx.IsClaimed(vid, pid)) { Release(raw); continue; }  // a vendor driver already reads this pad
         IGameControllerBatteryInfo* info = nullptr;
         IBatteryReport* report = nullptr;
-        if (WgiVendor(vid) && SUCCEEDED(raw->QueryInterface(__uuidof(IGameControllerBatteryInfo), (void**)&info)) && info &&
+        if (WgiHasRealBattery(vid, pid) && SUCCEEDED(raw->QueryInterface(__uuidof(IGameControllerBatteryInfo), (void**)&info)) && info &&
             SUCCEEDED(info->TryGetBatteryReport(&report)) && report) {
             __FIReference_1_INT32 *rem = nullptr, *full = nullptr;
             report->get_RemainingCapacityInMilliwattHours(&rem);
