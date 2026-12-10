@@ -85,7 +85,7 @@ void PollWaizowlOgm(PollContext& ctx); // WAIZOWL OGM Wireless receiver (1915:07
 void PollAtkSerial(PollContext& ctx); // ATK N9 Pro / N9 Ultra headsets (virtual COM port)
 void PollAtkMercury(PollContext& ctx); // ATK Mercury I / M1 headset (373B:107C receiver)
 void PollKeychron(PollContext& ctx);  // Keychron mice (incl. Ultra-Link 8K receiver), Nape Pro trackball (Link-KM receiver), keyboards with battery firmware
-void PollCherry(PollContext& ctx);    // CHERRY MX 3.0S Wireless (FF1C channel) and the Cherry XTRFY 1K mouse receiver (046A:0330, CompX protocol)
+void PollCherry(PollContext& ctx);    // CHERRY MX 3.0S and MX-LP 2.1 keyboards, plus the XTRFY 1K mouse receiver
 void PollNuphy(PollContext& ctx);     // NuPhy WH80 over USB cable (19F5:A011)
 void PollWobkey(PollContext& ctx);    // Wobkey Rainy75 V2 keyboard (36B0:3071 receiver / 36B0:3075 cable)
 void PollNuphyHalo96(PollContext& ctx); // Halo96 V2 with custom telemetry over the stock 2.4 GHz receiver
