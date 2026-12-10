@@ -95,7 +95,8 @@ bool Probe(PollContext& ctx, const HidColl& cmdColl, const HidColl& replyColl, U
 
 void PollAreson(PollContext& ctx) {
     for (auto [vid, pid] : ctx.Products(0x25A7)) {
-        if (pid != 0xFA07 && pid != 0xFA08 && pid != 0xFA99) continue;  // FA7B/FA7C: another scale
+        // FA4A: the same two collections as FA07 / FA08; its level is not confirmed yet.
+        if (pid != 0xFA07 && pid != 0xFA08 && pid != 0xFA99 && pid != 0xFA4A) continue;  // FA7B/FA7C: another scale
         bool done = false;
         for (const HidColl* c : ctx.Find(vid, pid, [](const HidColl& c) {
                  return c.iface == 1 && c.page() == 0xFF02 && c.usage() == 0x0002 && c.featLen() >= 17;

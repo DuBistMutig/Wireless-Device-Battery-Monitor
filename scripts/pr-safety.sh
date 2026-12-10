@@ -19,7 +19,7 @@ function flag(cat, text) {
 /^diff --git / { file = $0; sub(/^.* b\//, "", file); next }
 /^\+\+\+ / {
     file = substr($0, 5); sub(/^b\//, "", file)
-    if (file ~ /^(\.github\/|installer\/|scripts\/|res\/)/ || file == "Makefile")
+    if (file ~ /^(\.github\/|\.forgejo\/|installer\/|scripts\/|res\/)/ || file == "Makefile")
         printf "%s\t0\tsensitive file\tchanges the build, release or check pipeline\n", file
     next
 }

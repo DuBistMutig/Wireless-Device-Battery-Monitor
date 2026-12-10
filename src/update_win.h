@@ -16,7 +16,7 @@ bool Supported();
 void ToggleAutomatic();
 void Activate(HWND owner);
 
-// Native helpers also used by the download worker and temporary installer helper.
+// Native helpers also used by the download worker and the update installer launch.
 struct Installation {
     std::wstring directory;
     bool allUsers = false;

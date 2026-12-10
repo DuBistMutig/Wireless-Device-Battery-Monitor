@@ -189,6 +189,13 @@ int main() {
     assert(writeOpens == 1 && writeCalls == 2);
 
     ctx = {};
+    ctx.colls = { WiredMouse(L"zywoo-mouse-marker82") };
+    reports = { { L"zywoo-mouse-marker82", { Battery(92, 1, 0x82) } } };
+    PollPulsar(ctx);
+    wired = FindStatus(ctx, L"pulsar:7401");
+    assert(wired && wired->percent == 92 && wired->charging);
+
+    ctx = {};
     ctx.colls = { ProDongle(L"pro-dongle-marker85") };
     reports = { { L"pro-dongle-marker85", { Battery(100, 0, 0x85) } } };
     const int opensBeforeDongleVariant = writeOpens;
@@ -200,6 +207,30 @@ int main() {
     assert(dongle->percent == 100 && !dongle->charging && dongle->connected);
     assert(!disconnectedMouse->connected && !disconnectedMouse->asleep);
     assert(writeOpens == opensBeforeDongleVariant + 1 && writeCalls == writesBeforeDongleVariant + 1);
+
+    ctx = {};
+    ctx.colls = { ProDongle(L"pro-dongle-marker81") };
+    reports = { { L"pro-dongle-marker81", { Battery(91, 1, 0x81) } } };
+    PollPulsar(ctx);
+    dongle = FindStatus(ctx, L"pulsar:5405");
+    assert(dongle && dongle->connected && !dongle->asleep);
+    assert(dongle->percent == 91 && dongle->charging);
+
+    ctx = {};
+    ctx.colls = { ProDongle(L"pro-dongle-92-percent") };
+    reports = { { L"pro-dongle-92-percent", { Battery(92, 0, 0x82) } } };
+    PollPulsar(ctx);
+    dongle = FindStatus(ctx, L"pulsar:5405");
+    assert(dongle && dongle->connected && !dongle->asleep);
+    assert(dongle->percent == 92 && !dongle->charging);
+
+    ctx = {};
+    ctx.colls = { ProDongle(L"pro-dongle-44-percent") };
+    reports = { { L"pro-dongle-44-percent", { Battery(44, 0, 0x73) } } };
+    PollPulsar(ctx);
+    dongle = FindStatus(ctx, L"pulsar:5405");
+    assert(dongle && dongle->connected && !dongle->asleep);
+    assert(dongle->percent == 44 && !dongle->charging);
 
     ctx = {};
     reports.clear();

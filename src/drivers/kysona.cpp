@@ -20,7 +20,9 @@
 // Redragon ids from github.com/EliottV17/redragon-battery-omarchy and github.com/pingpingjinping/g49-web-control.
 // The older dual-mode M913 on the Areson 25A7:FA07 / FA08 receiver is handled by areson.cpp.
 #include "drivers.h"
+#include "family_readers.h"
 #include "kysona_hide.h"
+#include "kysona_not_compx.h"
 #include "pulsar_models.h"
 
 #include <algorithm>
@@ -136,6 +138,7 @@ std::wstring CleanName(std::wstring n, USHORT vid, USHORT pid) {
     }
     if (vid == 0x3770) return L"Hitscan Hyperlight";  // the receiver only calls itself "Hitscan USB Receiver"
     if (vid == 0x35BB) return L"HECATE mouse";
+    if (vid == 0x379A) return pid == 0x3328 ? L"HATOR Quasar 3 PRO" : pid == 0x0CEC ? L"HATOR Quasar 3 Ultra" : L"HATOR Quasar 3 Ultima";
     if (n.empty()) n = vid == 0x373B ? L"ATK wireless mouse" : L"Wireless mouse";
     return n;
 }
@@ -159,16 +162,19 @@ std::wstring PulsarModel(HidDev& d, USHORT pid, bool awake) {
 
 }  // namespace
 
+bool KysonaQuery(HidDev& device, BYTE command, std::vector<BYTE>& reply) { return Query(device, command, reply); }
+
 void PollKysona(PollContext& ctx) {
     std::vector<std::wstring> seenNames;
     KysonaEntries live, off;  // off: answered "not connected" this poll (PR #145, see kysona_hide.h)
     static KysonaEntries lastLive;
-    for (USHORT vendor : { (USHORT)0x3554, (USHORT)0x373B, (USHORT)0x3770, (USHORT)0x33E4, (USHORT)0x3710, (USHORT)0x35BB }) {
+    for (USHORT vendor : { (USHORT)0x3554, (USHORT)0x373B, (USHORT)0x3770, (USHORT)0x33E4, (USHORT)0x3710, (USHORT)0x35BB, (USHORT)0x379A }) {
         for (auto [vid, pid] : ctx.Products(vendor)) {
-            // ATK N9 Pro / N9 Ultra headsets speak a serial protocol (atk_serial.cpp) and the ATK 8K Nano
-            // dongle 1178 a Holtek feature-report protocol (atk_bitmouse.cpp); never send them mouse frames,
-            // even when they stay unclaimed (ATK app holding the port, mouse asleep).
-            if (vid == 0x373B && (pid == 0x11CA || pid == 0x11CB || pid == 0x1203 || pid == 0x1204 || pid == 0x1178)) continue;
+            // HATOR (379A): only the Quasar 3 PRO / Ultra / Ultima receivers speak this protocol; the other 379A ids are Rongyuan receivers and keyboards.
+            if (vid == 0x379A && pid != 0x3328 && pid != 0x0CEC && pid != 0x3319) continue;
+            // The ATK serial headsets and the 8K Nano dongle are in kysona_not_compx.h with every other
+            // product its vendor software assigns to another protocol; none of them ever gets mouse frames.
+            if (kysona::IsNotCompx(vid, pid)) continue;
             // 3554:FA09 is a BY keyboard receiver; FB40 is shared by BY keyboards and IO mice.
             // Keep both keyboard layouts excluded (issue #191). Probe FB40 only when it has
             // the distinct 17-byte IO receiver layout recorded in device requests.

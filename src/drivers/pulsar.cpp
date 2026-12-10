@@ -36,10 +36,10 @@
 // collection. USBPcap captures provided in issue #911 show a zeroed B4 output report followed by a B4
 // input report with 84 40 at bytes 4..5, byte 1 matching the web utility's 100% reading and byte 6
 // changing from 0 to 1 on USB power: https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/issues/911.
-// Follow-up diagnostics also captured 85 40 on the dongle while charging toggled.
+// Captures show byte 4 varies (including 73, 81, 82, 84, and 85; the wired mouse also showed 86).
+// It is not a fixed discriminator; validate the B4 report using byte 5 and the battery fields.
 // The output report only requests status; it does not change device settings.
-// The same B4 exchange is visible on the wired ZYWOO mouse (3710:7401); its B4 reply uses markers
-// 84, 85, or 86 followed by 40.
+// The same B4 exchange is visible on the wired ZYWOO mouse (3710:7401).
 #include "drivers.h"
 
 #include <algorithm>
@@ -66,17 +66,18 @@ const Product kProducts[] = {
 std::map<std::wstring, std::unique_ptr<HidDev>> g_b4Devices;
 std::set<USHORT> g_knownB4Products;
 
-bool DecodeB4Battery(const std::vector<BYTE>& r, int& pct, bool& charging, bool directMouse) {
-    const bool markerValid = r.size() >= 7 &&
-                             (r[4] == 0x84 || r[4] == 0x85 || (directMouse && r[4] == 0x86));
-    if (!markerValid || r[0] != 0xB4 || r[1] > 100 || r[5] != 0x40 || r[6] > 1)
+// Decodes a B4 input report from the PRO Dongle (3710:5405) or wired ZYWOO mouse (3710:7401).
+bool DecodeB4Battery(const std::vector<BYTE>& r, int& pct, bool& charging) {
+    if (r.size() < 7 || r[0] != 0xB4 || r[1] > 100 || r[5] != 0x40 || r[6] > 1)
         return false;
     pct = r[1];
     charging = r[6] != 0;
     return true;
 }
 
-bool QueryB4Battery(HidDev& d, const HidColl& c, int& pct, bool& charging, bool directMouse) {
+// Sends a B4 request to the PRO Dongle (3710:5405) or wired ZYWOO mouse (3710:7401) and waits for
+// a reply. Returns false on timeout or I/O error. On success, `pct` and `charging` hold its status.
+bool QueryB4Battery(HidDev& d, const HidColl& c, int& pct, bool& charging) {
     if (!d.ok() && !d.Open(c)) return false;
 
     const ULONGLONG deadline = GetTickCount64() + 1000;
@@ -89,7 +90,7 @@ bool QueryB4Battery(HidDev& d, const HidColl& c, int& pct, bool& charging, bool 
         return false;
     }
     for (int attempt = 0; attempt < 5; ++attempt) {
-        if (DecodeB4Battery(r, pct, charging, directMouse)) return true;
+        if (DecodeB4Battery(r, pct, charging)) return true;
         const ULONGLONG now = GetTickCount64();
         if (now >= deadline) break;
         const int timeoutMs = (int)std::min<ULONGLONG>(50, deadline - now);
@@ -291,7 +292,7 @@ void PollPulsar(PollContext& ctx) {
             continue;
         }
         if (prod.pid == 0x5405 || prod.pid == 0x7401) {
-            const bool directMouse = prod.pid == 0x7401;
+            const bool directMouse = prod.pid == 0x7401;  // B4: 7401 is wired ZYWOO; 5405 is the PRO Dongle.
             bool matchingCollection = false;
             bool reported = false;
             for (const HidColl* c : ctx.Find(kVid, prod.pid, [](const HidColl& c) {
@@ -310,7 +311,7 @@ void PollPulsar(PollContext& ctx) {
                 }
                 int pct = -1;
                 bool charging = false;
-                if (!QueryB4Battery(*slot, *c, pct, charging, directMouse)) continue;
+                if (!QueryB4Battery(*slot, *c, pct, charging)) continue;
                 g_knownB4Products.insert(prod.pid);
                 DeviceStatus s;
                 s.key = L"pulsar:" + Hex4(prod.pid);

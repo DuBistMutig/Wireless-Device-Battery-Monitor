@@ -6,7 +6,15 @@
 
 namespace memory_trim {
 
-inline void Now() { SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1); }
+// Compacts the process heap first (freed blocks coalesce, whole pages become free), then empties the working set.
+// Only the default heap: other heaps may belong to libraries that use them without serialization.
+inline void Now() {
+    HeapCompact(GetProcessHeap(), 0);
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+}
+
+// Not on a timer: trimming every second makes Windows page the same memory back in each time, which costs more
+// CPU than it saves. Trim only after a poll or a closed window (Soon below).
 
 inline void CALLBACK TimerProc(HWND, UINT, UINT_PTR id, DWORD) {
     KillTimer(nullptr, id);

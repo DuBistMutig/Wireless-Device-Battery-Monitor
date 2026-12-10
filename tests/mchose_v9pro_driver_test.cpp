@@ -10,6 +10,7 @@ namespace {
 std::vector<std::vector<BYTE>> pending;
 int opens = 0;
 int writes = 0;
+std::vector<std::vector<BYTE>> resendReplies;  // queued when the second query is written
 
 HidColl Collection(USHORT page = 0xFF90, USHORT usage = 0x0001, USHORT outLen = 65, USHORT inLen = 65) {
     HidColl c;
@@ -71,6 +72,10 @@ bool HidDev::Write(const std::vector<BYTE>& data, int) {
     assert(data.size() == expected.size());
     assert(std::equal(expected.begin(), expected.end(), data.begin()));
     ++writes;
+    if (writes == 2) {
+        pending.insert(pending.end(), resendReplies.begin(), resendReplies.end());
+        resendReplies.clear();
+    }
     return true;
 }
 int HidDev::Read(std::vector<BYTE>& out, int timeoutMs) {
@@ -117,17 +122,34 @@ int main() {
     ctx = Poll({ std::vector<BYTE>(64, 0), Reply(12, 2) });
     assert(ctx.out.size() == 1 && ctx.out[0].percent == 12 && writes == 1);
 
-    // Nothing answers (headset off, receiver idle): nothing is reported and the id stays unclaimed.
+    // Nothing answers twice (headset idle, dongle busy): the query is resent once, then the dongle is kept
+    // as asleep so the entry does not drop out of the list.
     ctx = Poll({});
-    assert(ctx.out.empty() && !ctx.IsClaimed(0x291D, 0x385D));
+    assert(ctx.out.size() == 1 && ctx.out[0].asleep && ctx.out[0].percent == -1 && writes == 2);
+    assert(ctx.IsClaimed(0x291D, 0x385D));
+
+    // The first query goes unanswered, the resent one is answered.
+    resendReplies = { Reply(66, 2) };
+    ctx = Poll({});
+    assert(ctx.out.size() == 1 && ctx.out[0].percent == 66 && !ctx.out[0].asleep && writes == 2);
+
+    // 55 0A = headset off: asleep, no resend.
+    std::vector<BYTE> off(64, 0);
+    off[0] = 0x55; off[1] = 0x0A;
+    ctx = Poll({ off });
+    assert(ctx.out.size() == 1 && ctx.out[0].asleep && writes == 1);
+
+    // An unknown state byte is not a level.
+    ctx = Poll({ Reply(30, 0x07) });
+    assert(ctx.out.size() == 1 && ctx.out[0].asleep && ctx.out[0].percent == -1);
 
     // A different collection layout on the same id is not this protocol (e.g. the FF21 interface).
     ctx = Poll({ Reply(40, 2) }, Collection(0xFF21, 0x0001));
     assert(ctx.out.empty() && !ctx.IsClaimed(0x291D, 0x385D));
 
-    // A level above 100 is rejected as a malformed frame.
+    // A level above 100 is rejected as a malformed frame and never shown.
     ctx = Poll({ Reply(120, 2) });
-    assert(ctx.out.empty());
+    assert(ctx.out.size() == 1 && ctx.out[0].percent == -1 && ctx.out[0].asleep);
 
     puts("MCHOSE V9 PRO driver tests passed");
     return 0;

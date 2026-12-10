@@ -14,6 +14,11 @@ AppName=BatteryHub
 AppVersion={#AppVersion}
 AppVerName=BatteryHub {#AppVersion}
 AppPublisher=BatteryHub contributors
+AppCopyright=Copyright (C) 2026 BatteryHub contributors
+VersionInfoVersion={#AppVersion}
+VersionInfoDescription=BatteryHub Setup
+VersionInfoProductName=BatteryHub
+VersionInfoProductVersion={#AppVersion}
 DefaultDirName={autopf}\BatteryHub
 DisableProgramGroupPage=yes
 DisableDirPage=auto
@@ -33,6 +38,11 @@ WizardStyle=modern
 CloseApplications=no
 ; English, or Simplified Chinese on a Chinese Windows (PR #43); no language prompt.
 ShowLanguageDialog=auto
+; Authenticode signing, only when build-installer.ps1 gets -SignCommand (it defines Sign and the "sign" tool).
+#ifdef Sign
+SignTool=sign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -70,9 +80,20 @@ Filename: "{app}\BatteryHub.exe"; Parameters: "--quit"; Flags: runhidden waitunt
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
+var
+  AppClosedForUpdate: Boolean;  { PrepareToInstall closed the running app for an in-app update }
+  InstallFinished: Boolean;
+
 function IsUpdate(): Boolean;
 begin
   Result := ExpandConstant('{param:WBUPDATE|0}') = '1';
+end;
+
+{ The app (1.1.3 and later) starts setup directly and asks it to start BatteryHub again afterwards.
+  Older versions ran their own helper, which relaunched the app itself, and do not pass /WBRELAUNCH=1. }
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := IsUpdate() and (ExpandConstant('{param:WBRELAUNCH|0}') = '1');
 end;
 
 function QuitRunningApp(): Boolean;
@@ -89,8 +110,35 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if IsUpdate() and not QuitRunningApp() then
-    Result := 'BatteryHub could not close. Close it and try updating again.';
+  if IsUpdate() then
+  begin
+    if QuitRunningApp() then
+      AppClosedForUpdate := True
+    else
+      Result := 'BatteryHub could not close. Close it and try updating again.';
+  end;
+end;
+
+{ After an in-app update, success or not: start BatteryHub again as the signed-in user. It reports the
+  result (--update-finished=1 installed, =0 did not complete) and removes the downloaded setup. }
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+  Started: Boolean;
+begin
+  if not (RelaunchAfterUpdate() and AppClosedForUpdate) then
+    exit;
+  Started := False;
+  try
+    if InstallFinished then
+      Started := ExecAsOriginalUser(ExpandConstant('{app}\BatteryHub.exe'), '--update-finished=1', '', SW_SHOWNORMAL, ewNoWait, Code)
+    else
+      Started := ExecAsOriginalUser(ExpandConstant('{app}\BatteryHub.exe'), '--update-finished=0', '', SW_SHOWNORMAL, ewNoWait, Code);
+  except
+    Started := False;
+  end;
+  if not Started then
+    MsgBox('BatteryHub could not reopen. Please start it manually or repair the installation.', mbInformation, MB_OK);
 end;
 
 function InstalledRunValue(): String;
@@ -180,6 +228,8 @@ begin
     QuitRunningApp();  { upgrade: close the old version so its files can be replaced }
   if CurStep = ssPostInstall then
     MigrateAutostart();
+  if CurStep = ssDone then
+    InstallFinished := True;
   if (CurStep = ssPostInstall) and not IsUpdate() then
   begin
     { Same value the app's own "Start with Windows" menu item writes, so the two stay in sync. }

@@ -10,6 +10,7 @@ const std::vector<BYTE> l7UltraPlus = {
     0x12, 0xF9, 0xC8, 0xC7, 0xE9, 0xBF, 0xDD, 0xFA, 0xFA, 0xFF, 0xF6, 0xAE, 0xFF, 0xA9
 };
 std::vector<BYTE> reply;
+BYTE answerOn = 0x12;  // the feature report the fake receiver answers on (some answer on the short report 11)
 
 PollContext Poll(USHORT vid, USHORT pid, std::vector<BYTE> status) {
     reply = status;
@@ -30,13 +31,15 @@ PollContext Poll(USHORT vid, USHORT pid, std::vector<BYTE> status) {
 bool HidDev::OpenFeatureOnly(const HidColl&) { return true; }
 void HidDev::Close() {}
 bool HidDev::SetFeature(const std::vector<BYTE>& data) {
-    assert(data.size() == 65 && data[0] == 0x12 && data[1] == 0xF9);
+    assert(data.size() == 65 && (data[0] == 0x12 || data[0] == 0x11) && data[1] == 0xF9);
     assert(std::all_of(data.begin() + 2, data.end(), [](BYTE b) { return b == 0xFF; }));
     return true;
 }
 bool HidDev::GetFeature(BYTE reportId, std::vector<BYTE>& out) {
-    assert(reportId == 0x12);
+    assert(reportId == 0x12 || reportId == 0x11);
+    if (reportId != answerOn) return false;
     out = reply;
+    out[0] = reportId;
     return true;
 }
 std::wstring HidProduct(const HidColl&) { return L"MCHOSE L7 Ultra+"; }
@@ -69,5 +72,11 @@ int main() {
     other[2] = 0x53 ^ 0xFF;
     other[3] = 0x52 ^ 0xFF;
     assert(Poll(0x5253, 0x1020, other).out.size() == 1);
+
+    // A receiver that answers only on the short report 11 is read there.
+    answerOn = 0x11;
+    auto shortOnly = Poll(0x5253, 0x1020, l7UltraPlus);
+    assert(shortOnly.out.size() == 1 && shortOnly.out.front().percent == 81);
+    answerOn = 0x12;
     puts("MCHOSE feature-report driver tests passed");
 }

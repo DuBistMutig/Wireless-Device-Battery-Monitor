@@ -21,12 +21,15 @@
 #include <map>
 #include <cwctype>
 
-namespace {
-
 // IAudioMeterInformation (endpointvolume.h); some MinGW versions only forward-declare it.
-struct IAudioMeter : public IUnknown {
+// Not in the anonymous namespace: there GCC sees a class nothing in the program implements and compiles the
+// GetPeakValue call into a call to __cxa_pure_virtual, which ends the program.
+struct IAudioMeterG435 : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* peak) = 0;
 };
+
+namespace {
+
 const IID kIidAudioMeter = { 0xC02216F6, 0x8C67, 0x4B5B, { 0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64 } };
 
 constexpr USHORT kVid = 0x4C4A, kPid = 0x4155;
@@ -160,7 +163,7 @@ bool UsbAudioInUse() {
                 std::wstring low = Lower(name);
                 bool bluetooth = low.find(L"hands-free") != std::wstring::npos || low.find(L"bluetooth") != std::wstring::npos;
                 if (IsG435Name(name) && !bluetooth) {
-                    IAudioMeter* meter = nullptr;
+                    IAudioMeterG435* meter = nullptr;
                     if (SUCCEEDED(dev->Activate(kIidAudioMeter, CLSCTX_INPROC_SERVER, nullptr,
                                                 reinterpret_cast<void**>(&meter))) && meter) {
                         float peak = 0;

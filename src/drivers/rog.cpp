@@ -97,6 +97,14 @@ const Model kModels[] = {
     { 0x1949, L"ROG Strix Impact II Wireless", MS, 0, 0, nullptr, 5, 25 },
     { 0x1947, L"ROG Strix Impact II Wireless", MS, 0, 0, nullptr, 5, 25 },
     { 0x1AD7, L"ROG Strix Impact III Wireless", MS, 3, 2, L"col03", 5, 1 },
+    // TUF / TX mice from G-Helper's model files (GPL-3.0, app/Peripherals/Mouse/Models):
+    // the same 00 12 07 read on interface 0, level in percent. Untested here.
+    { 0x19F4, L"TUF Gaming M4 Wireless", MS, 0, 0, nullptr, 5, 1 },
+    { 0x1A8D, L"TX Gaming Mouse", MS, 0, 0, nullptr, 5, 1 },
+    { 0x1AF5, L"TX Gaming Mouse Mini", MS, 0, 0, nullptr, 5, 1 },
+    { 0x1AF3, L"TX Gaming Mouse Mini", MS, 0, 0, nullptr, 5, 1 },
+    { 0x1C57, L"TUF Gaming Mini Miku Edition", MS, 0, 0, nullptr, 5, 1 },
+    { 0x1C56, L"TUF Gaming Mini Miku Edition", MS, 0, 0, nullptr, 5, 1 },
 };
 
 bool PathHas(const std::wstring& path, const wchar_t* tag) {
@@ -266,14 +274,18 @@ void PollAzothDongle(PollContext& ctx, std::vector<std::wstring>& seen) {
 //   CC 12 07 -> CC 12 07 00 00 [5] sleep min [6] battery % (FE = unknown) [7] low-battery alert %
 //   CC 12 08 -> CC 12 08 00 00 [5] 1 = charging
 // A sleeping or switched-off headset answers with FF AA in [5..6] or [1..2].
+// The Pelta's USB cable (1B82) speaks the same protocol (pelta-control): it is listed first and shares the dongle's entry, so a headset charging on the cable shows once.
 struct HeadsetModel {
     USHORT pid;
     const wchar_t* name;
+    USHORT keyPid;  // entry the reading is shown under
+    bool cable;
 };
 
 const HeadsetModel kHeadsets[] = {
-    { 0x1B84, L"ROG Pelta" },
-    { 0x1AFA, L"ROG Delta II" },
+    { 0x1B82, L"ROG Pelta", 0x1B84, true },
+    { 0x1B84, L"ROG Pelta", 0x1B84, false },
+    { 0x1AFA, L"ROG Delta II", 0x1AFA, false },
 };
 
 Reply PeltaQuery(HidDev& d, BYTE cmd, std::vector<BYTE>& reply) {
@@ -302,6 +314,9 @@ Reply PeltaQuery(HidDev& d, BYTE cmd, std::vector<BYTE>& reply) {
 void PollPelta(PollContext& ctx) {
     for (const HeadsetModel& hs : kHeadsets) {
         if (ctx.IsClaimed(0x0B05, hs.pid)) continue;
+        bool listed = false;
+        for (const auto& o : ctx.out) listed |= o.key == L"rog:" + Hex4(hs.keyPid) + L":hs";
+        if (listed) { ctx.Claim(0x0B05, hs.pid); continue; }  // already read over the cable
         auto colls = ctx.Find(0x0B05, hs.pid, [](const HidColl& c) {
             return c.iface == 3 && c.page() == 0xFF00 && c.usage() == 0x0001 && c.inLen() >= 8 && c.outLen() >= 8;
         });
@@ -312,10 +327,10 @@ void PollPelta(PollContext& ctx) {
             Reply res = PeltaQuery(d, 0x07, r);
             if (res == Reply::None) continue;
             DeviceStatus s;
-            s.key = L"rog:" + Hex4(hs.pid) + L":hs";
+            s.key = L"rog:" + Hex4(hs.keyPid) + L":hs";
             s.name = hs.name;
             s.kind = DeviceKind::Headset;
-            s.via = L"2.4 GHz receiver";
+            s.via = hs.cable ? L"USB cable" : L"2.4 GHz receiver";
             if (res == Reply::Asleep) {
                 s.asleep = true;
             } else {
@@ -323,6 +338,7 @@ void PollPelta(PollContext& ctx) {
                 else s.asleep = true;  // FE = level not known yet
                 std::vector<BYTE> ch;
                 if (PeltaQuery(d, 0x08, ch) == Reply::Ok) s.charging = ch[5] == 1;
+                if (hs.cable) s.charging = true;  // on the cable it is on power
             }
             ctx.out.push_back(s);
             ctx.Claim(0x0B05, hs.pid);

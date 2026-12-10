@@ -47,6 +47,11 @@ constexpr Model kModels[] = {
     { 0x108D, L"EWEADN S9 Ultra+", L"USB cable", false, false },
     { 0x1019, L"RK M3", L"2.4 GHz receiver", false, true },
     { 0x102A, L"RK M3", L"USB cable", false, true },
+    // MACHENIKE L9 X1 8K: the RK variant (sequence number 2) on its receiver 101F and cables 1020 / 104F (BrimDeck,
+    // Brands/Eweadn.cs, from Machenike's web driver). Untested here.
+    { 0x101F, L"MACHENIKE L9 X1", L"2.4 GHz receiver", false, true },
+    { 0x1020, L"MACHENIKE L9 X1", L"USB cable", false, true },
+    { 0x104F, L"MACHENIKE L9 X1", L"USB cable", false, true },
 };
 
 const Model* FindModel(USHORT pid) {
@@ -92,7 +97,8 @@ void PollEweadn(PollContext& ctx) {
             HidDev d;
             if (!d.OpenFeatureOnly(*c)) continue;
             DeviceStatus s;
-            s.key = m->rk ? ctx.StableKey(L"rk:" + Hex4(pid)) : L"eweadn:" + c->path;  // EWEADN keeps its saved keys
+            s.key = m->rk ? ctx.StableKey((pid == 0x1019 || pid == 0x102A ? L"rk:" : L"machenike:") + Hex4(pid))
+                          : L"eweadn:" + c->path;  // EWEADN keeps its saved keys
             s.name = m->name;
             s.kind = DeviceKind::Mouse;
             s.via = m->via;
