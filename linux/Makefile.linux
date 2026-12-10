@@ -54,6 +54,7 @@ DRIVERS := \
     src/drivers/fractal.cpp \
     src/drivers/gamesir.cpp \
     src/drivers/gamesir_sapjoy.cpp \
+    src/drivers/gamesir_sapjoy_protocol.cpp \
     src/drivers/glorious.cpp \
     src/drivers/headsetcontrol.cpp \
     src/drivers/hyperx.cpp \
@@ -64,7 +65,6 @@ DRIVERS := \
     src/drivers/lamzu.cpp \
     src/drivers/logitech.cpp \
     src/drivers/logitech_g435_0adf.cpp \
-    src/drivers/logitech_g435_jieli.cpp \
     src/drivers/logitech_g735.cpp \
     src/drivers/machenike.cpp \
     src/drivers/maono.cpp \
@@ -82,7 +82,6 @@ DRIVERS := \
     src/drivers/niceboy.cpp \
     src/drivers/ninjutso.cpp \
     src/drivers/nuphy.cpp \
-    src/drivers/nuphy_halo96.cpp \
     src/drivers/nzxt.cpp \
     src/drivers/piao.cpp \
     src/drivers/plantronics.cpp \
@@ -104,7 +103,6 @@ DRIVERS := \
     src/drivers/semico.cpp \
     src/drivers/sinowealth_receiver.cpp \
     src/drivers/sonix.cpp \
-    src/drivers/sony_inzone.cpp \
     src/drivers/sprime.cpp \
     src/drivers/steam_controller.cpp \
     src/drivers/steelseries.cpp \
@@ -114,9 +112,11 @@ DRIVERS := \
     src/drivers/vaxee.cpp \
     src/drivers/vgn.cpp \
     src/drivers/vgn_client.cpp \
+    src/drivers/vgn_protocol.cpp \
     src/drivers/via_dongle.cpp \
     src/drivers/wlmouse.cpp \
     src/drivers/wobkey.cpp \
+    src/drivers/xenta_protocol.cpp \
     src/drivers/xiberia.cpp \
     src/drivers/zebronics.cpp \
     src/drivers/zenith.cpp \

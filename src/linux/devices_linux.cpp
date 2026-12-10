@@ -133,7 +133,6 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollCherry(ctx);
     PollNuphy(ctx);
     PollWobkey(ctx);
-    PollNuphyHalo96(ctx);
     PollCrociris(ctx);
     PollXiberia(ctx);
     PollArbiter(ctx);    // before Lamzu, which shares the 373E vendor id
@@ -154,7 +153,6 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollViaDongle(ctx);
     PollSemico(ctx);
     PollAjazzAk992(ctx);
-    PollSonyInzone(ctx);
     PollPlayStationLink(ctx);
     PollFractal(ctx);
     PollJabra(ctx);
@@ -183,7 +181,6 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollBarracudaPro(ctx);   // before the generic Razer driver as well
     PollHyperX(ctx);
     PollLogitechG435(ctx);  // before the HID++ driver, which shares the vendor id
-    PollLogitechG435Jieli(ctx);
     PollLogitechG735(ctx);  // likewise
     PollAstro(ctx);
     PollLogitech(ctx);

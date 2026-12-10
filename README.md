@@ -439,7 +439,8 @@ The tray icon works natively on KDE Plasma; GNOME needs an AppIndicator host suc
 `~/.config/wireless-battery/config.ini` and battery history in `~/.local/share/wireless-battery/`.
 
 Not on Linux yet: AirPods, Phone Link, Sony / Marshall / Soundcore / JBL speaker Bluetooth readers,
-the GameSir Cyclone Pro over Bluetooth LE, ArmorX and the Xbox (XInput) fallback.
+the GameSir Cyclone Pro over Bluetooth LE, Sony INZONE headsets, the Logitech G435 over Bluetooth,
+the NuPhy Halo96, ArmorX and the Xbox (XInput) fallback.
 
 ## Limitations
 

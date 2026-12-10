@@ -37,6 +37,7 @@ set(WB_PORTABLE_DRIVERS
     fractal.cpp
     gamesir.cpp
     gamesir_sapjoy.cpp
+    gamesir_sapjoy_protocol.cpp
     glorious.cpp
     headsetcontrol.cpp
     hyperx.cpp
@@ -47,7 +48,6 @@ set(WB_PORTABLE_DRIVERS
     lamzu.cpp
     logitech.cpp
     logitech_g435_0adf.cpp
-    logitech_g435_jieli.cpp
     logitech_g735.cpp
     machenike.cpp
     maono.cpp
@@ -65,7 +65,6 @@ set(WB_PORTABLE_DRIVERS
     niceboy.cpp
     ninjutso.cpp
     nuphy.cpp
-    nuphy_halo96.cpp
     nzxt.cpp
     piao.cpp
     plantronics.cpp
@@ -87,7 +86,6 @@ set(WB_PORTABLE_DRIVERS
     semico.cpp
     sinowealth_receiver.cpp
     sonix.cpp
-    sony_inzone.cpp
     sprime.cpp
     steam_controller.cpp
     steelseries.cpp
@@ -97,9 +95,11 @@ set(WB_PORTABLE_DRIVERS
     vaxee.cpp
     vgn.cpp
     vgn_client.cpp
+    vgn_protocol.cpp
     via_dongle.cpp
     wlmouse.cpp
     wobkey.cpp
+    xenta_protocol.cpp
     xiberia.cpp
     zebronics.cpp
     zenith.cpp
