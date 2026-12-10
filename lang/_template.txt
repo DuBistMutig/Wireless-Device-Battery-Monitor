@@ -131,6 +131,7 @@ Automatic (Windows language) =
 Add your own language... = 
 Language = 
 Check battery every = 
+Pause while the PC is idle (lets the screen turn off) = 
 {seconds} s = 
 {minutes} min = 
 Default battery alert =

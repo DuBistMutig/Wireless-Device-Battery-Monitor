@@ -125,6 +125,7 @@ Automatic (Windows language) = Automatisch (Windows-Sprache)
 Add your own language... = Eigene Sprache hinzufügen...
 Language = Sprache
 Check battery every = Batterie prüfen alle
+Pause while the PC is idle (lets the screen turn off) = Bei Inaktivität des PCs pausieren (Bildschirm kann sich ausschalten)
 {seconds} s = {seconds} Sek.
 {minutes} min = {minutes} Min.
 Default battery alert = Standard Batteriewarnung

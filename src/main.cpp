@@ -71,7 +71,7 @@ constexpr UINT ALERT_ICON_ID = 2;
 enum MenuId : UINT {
     ID_REFRESH = 100, ID_AUTOSTART, ID_HIDE_LAST_KNOWN, ID_WIDGET_BACKGROUND, ID_EXIT, ID_SUPPORT, ID_REPORT,
     ID_BRAND_COLORS, ID_SHOW_DISCONNECTED, ID_RECORD_HISTORY, ID_DIM_SLEEPING,
-    ID_TRAY_WHEN_EMPTY, ID_MAKE_ROOM, ID_FAR_LEFT, ID_PERCENT_SIGN, ID_BEFORE_APPS, ID_CONNECTION_ICONS, ID_KEEP_MOUSE_LAST_KNOWN, ID_SHORT_RUNTIME_ALERT, ID_HOVER_CHART, ID_ANIMATE_CHARGING, ID_TRACK_SINCE, ID_TRACK_AWAKE, ID_TRACK_EMPTY, ID_RUNTIME_WIDGET, ID_MODE_MYFINDER, ID_CHARGED_ALERT, ID_TIERED_ALERTS, ID_DASHBOARD,
+    ID_TRAY_WHEN_EMPTY, ID_MAKE_ROOM, ID_FAR_LEFT, ID_PERCENT_SIGN, ID_BEFORE_APPS, ID_CONNECTION_ICONS, ID_KEEP_MOUSE_LAST_KNOWN, ID_SHORT_RUNTIME_ALERT, ID_HOVER_CHART, ID_ANIMATE_CHARGING, ID_TRACK_SINCE, ID_TRACK_AWAKE, ID_TRACK_EMPTY, ID_RUNTIME_WIDGET, ID_MODE_MYFINDER, ID_IDLE_POLLING, ID_CHARGED_ALERT, ID_TIERED_ALERTS, ID_DASHBOARD,
     ID_CLEAR_ALL_HISTORY, ID_RESET_ALERT_OVERRIDES,  // "Default battery alert" and "Clear all battery history"
     ID_PLACE_AUTO, ID_PLACE_TOP, ID_PLACE_TRAY, ID_PLACE_BOTTOM,  // "Position on a vertical taskbar"
     ID_STYLE_ICON, ID_STYLE_COMPACT_PERCENT, ID_STYLE_COMPACT_BAR, ID_STYLE_RING, ID_STYLE_TRAY_ICON, ID_STYLE_TRAY_PERCENT,  // "Battery style"
@@ -108,6 +108,9 @@ struct WindowRefreshSink final : IRefreshSink {
 } g_refreshSink;
 UINT g_taskbarCreatedMsg;
 bool g_lightTaskbar;
+// Skip device reads while the PC is idle, so they cannot keep the screen awake (PR #4275, opt-in).
+std::atomic<bool> g_idleAwarePolling{ false };
+void UpdateEventSources();  // starts or stops the HID event listener to match it
 bool g_myFinder = false;  // widget mode on MyDockFinder's bar instead of the taskbar (PR #251)
 bool g_wantWidget = true;      // user's choice: taskbar widget (default) or tray icons
 bool g_useWidget = false;      // what is actually shown right now
@@ -1793,6 +1796,9 @@ HMENU BuildMenu(MenuIcons& icons, MenuContext& ctx) {
             if (s * 1000 == g_pollIntervalMs) checked = ID_POLL_FIRST + i;
         }
         if (checked) CheckMenuRadioItem(sub, ID_POLL_FIRST, ID_POLL_FIRST + count - 1, checked, MF_BYCOMMAND);
+        AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sub, MF_STRING | (g_idleAwarePolling ? MF_CHECKED : 0), ID_IDLE_POLLING,
+                    T(L"Pause while the PC is idle (lets the screen turn off)"));
         AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, T(L"Check battery every"));
         icons.SetLast(m, 0xE916);  // Stopwatch
     }
@@ -1913,6 +1919,12 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
             for (auto& [k, e] : g_entries) ApplyEntry(e);  // already in the tray: redraw the icons now
             SetMode(false);
             break;
+        case ID_IDLE_POLLING:
+            g_idleAwarePolling = !g_idleAwarePolling;
+            SaveBoolSetting(L"IdleAwarePolling", g_idleAwarePolling);
+            UpdateEventSources();
+            SetEvent(g_refreshEvt);  // let the worker pick up the new mode now
+            break;
         case ID_MODE_MYFINDER:
             g_myFinder = !g_myFinder;
             SaveBoolSetting(L"MyFinderWidget", g_myFinder);
@@ -1984,7 +1996,7 @@ bool KeepsMenuOpen(UINT id) {
         case ID_PERCENT_SIGN: case ID_CONNECTION_ICONS: case ID_MAKE_ROOM:
         case ID_PLACE_AUTO: case ID_PLACE_TOP: case ID_PLACE_TRAY: case ID_PLACE_BOTTOM: case ID_FAR_LEFT: case ID_BEFORE_APPS:
         case ID_STYLE_ICON: case ID_STYLE_COMPACT_PERCENT: case ID_STYLE_COMPACT_BAR: case ID_STYLE_RING: case ID_STYLE_TRAY_ICON: case ID_STYLE_TRAY_PERCENT:
-        case ID_MODE_MYFINDER:
+        case ID_MODE_MYFINDER: case ID_IDLE_POLLING:
         case ID_AUTO_UPDATE:
         case ID_DEFAULT_ALERT_OFF: case ID_RESET_ALERT_OVERRIDES:
             return true;
@@ -2281,9 +2293,8 @@ void TracePoll(const std::vector<DeviceStatus>& v) {
 }
 
 // Skip HID polling while idle: HID reads reset the display idle timer. Entering and leaving idle
-// are checked in 1 s slices. Opt out with HKCU\Software\WirelessBattery\IdleAwarePolling = 0.
+// are checked in 1 s slices. Off by default; menu "Check battery every" > "Pause while the PC is idle".
 constexpr DWORD IDLE_SKIP_MS = 30 * 1000;
-static bool g_idleAwarePolling = true;
 
 // Gamepad activity does not update GetLastInputInfo(), so include XInput state changes.
 DWORD SessionIdleMs() {
@@ -2292,6 +2303,19 @@ DWORD SessionIdleMs() {
     const DWORD pad = LastGamepadActivityTick();
     if (pad && (!last || (LONG)(pad - last) > 0)) last = pad;
     return last ? GetTickCount() - last : 0;
+}
+
+// The event listener keeps a read pending on HID interrupt pipes, which Windows can count as input,
+// so it only runs while idle-aware polling is off.
+void UpdateEventSources() {
+    const bool want = !g_demo && !g_idleAwarePolling;
+    if (want && g_sources.empty()) {
+        g_sources.push_back(std::make_unique<HidEventListener>(HidEventDecoders()));
+        for (auto& src : g_sources) src->Start(g_refreshSink);
+    } else if (!want && !g_sources.empty()) {
+        for (auto& src : g_sources) src->Stop();
+        g_sources.clear();
+    }
 }
 
 DWORD WINAPI Worker(LPVOID) {
@@ -2754,7 +2778,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     g_refreshEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g_stopEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_wantWidget = LoadWidgetMode();
-    g_idleAwarePolling = LoadBoolSetting(L"IdleAwarePolling", true);
+    g_idleAwarePolling = LoadBoolSetting(L"IdleAwarePolling", false);
     g_myFinder = LoadBoolSetting(L"MyFinderWidget", false);
     widget::SetMyFinder(g_myFinder);
     g_hideLastKnown = LoadHideLastKnown();
@@ -2809,14 +2833,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     UpdatePlaceholder();  // something to click on until the first poll finishes
     SetTimer(g_hwnd, TIMER_WIDGET, 1000, nullptr);
     g_worker = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
-    // The event listener keeps a ReadFile pending on HID interrupt IN pipes. Windows counts those
-    // reads as user input, so a listener can keep the display awake forever and even prevent the
-    // idle threshold from ever being reached. With idle-aware polling on, rely on device arrival
-    // notifications, the periodic worker and explicit refresh instead.
-    if (!g_demo && !g_idleAwarePolling) {
-        g_sources.push_back(std::make_unique<HidEventListener>(HidEventDecoders()));
-        for (auto& src : g_sources) src->Start(g_refreshSink);
-    }
+    UpdateEventSources();  // the HID event listener, unless idle-aware polling is on
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
