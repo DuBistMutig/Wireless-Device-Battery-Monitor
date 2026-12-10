@@ -3078,7 +3078,9 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
         case ID_REPORT_BUG: {
             std::vector<DeviceStatus> devices;
             for (auto& [k, e] : g_entries) devices.push_back(e.st);
-            report::ShowBug(g_inst, g_hwnd, std::move(devices), g_unsupported);
+            std::vector<std::wstring> unsupported;
+            for (const auto& s : g_unsupported) unsupported.push_back(s.name);
+            report::ShowBug(g_inst, g_hwnd, std::move(devices), std::move(unsupported));
             break;
         }
         case ID_UPDATE: updates::Activate(g_hwnd); break;

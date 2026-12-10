@@ -1,182 +1,160 @@
-name: Device request triage
+name: Device request bot
 
-# Classifies device-request issues: already supported, auto-detected by a family, needs a table
-# entry in a known driver (pid-add), or needs a capture. Groups every issue for the same VID:PID
-# with a device:<vid>-<pid> label and lists the open pull requests that mention it. For pid-add it
-# opens one pull request that adds the device and lists every issue it fixes.
+# triage: on every device request, decide what it needs (scripts/triage_device.py), tidy the title,
+#         label it, and keep ONE bot comment up to date with the verdict and related issues / PRs.
+# auto-pr: only when a maintainer adds the `auto-pr` label to a pid-add request. Re-checks the request,
+#         writes the table entry (scripts/auto_pr.py) and opens a DRAFT pull request, or adds the issue
+#         to the open one for the same device. Nobody outside the maintainers can trigger a code change.
 on:
   issues:
-    types: [opened, edited]
+    types: [opened, edited, labeled]
 
-# The title edit fires another edited event. Queue the runs per issue so two auto-pr jobs cannot
-# create the same branch and pull request at the same time.
 concurrency:
-  group: device-triage-${{ github.event.issue.number }}
+  group: device-bot-${{ github.event.issue.number }}
   cancel-in-progress: false
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: read
 
 jobs:
   triage:
-    if: contains(github.event.issue.body, ':') || contains(github.event.issue.title, 'Device')
+    # Skip the bot's own title edits and label events, and issues that are not device requests.
+    if: >-
+      github.event.action != 'labeled' &&
+      github.event.sender.type != 'Bot' &&
+      (contains(github.event.issue.labels.*.name, 'device-request') || contains(github.event.issue.body, 'IDs '))
     runs-on: ubuntu-latest
-    outputs:
-      classification: ${{ steps.classify.outputs.classification }}
-      device_key: ${{ steps.classify.outputs.device_key }}
-      title: ${{ steps.classify.outputs.title }}
-      vid: ${{ steps.classify.outputs.vid }}
-      pid: ${{ steps.classify.outputs.pid }}
-      target: ${{ steps.classify.outputs.target }}
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Classify the issue
-        id: classify
+      - name: Classify the request
         env:
           EVENT_PATH: ${{ github.event_path }}
         run: |
-          python3 - <<'PY'
-          import json, os, pathlib
-          event = json.load(open(os.environ["EVENT_PATH"]))
-          body = event["issue"].get("body") or ""
-          pathlib.Path("issue-body.txt").write_text(body)
-          PY
+          python3 -c 'import json,os,pathlib; e=json.load(open(os.environ["EVENT_PATH"])); pathlib.Path("issue-body.txt").write_text(e["issue"].get("body") or "")'
           python3 scripts/triage_device.py --body-file issue-body.txt > triage.json
-          python3 - <<'PY'
-          import json, os
-          result = json.load(open("triage.json"))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              for key in ("classification", "device_key", "comment", "title", "vid", "pid", "target"):
-                  out.write(f"{key}<<END\n{result.get(key, '')}\nEND\n")
-              out.write("labels<<END\n" + "\n".join(result.get("labels", [])) + "\nEND\n")
-          PY
+          cat triage.json
 
-      - name: Set the issue title
-        if: steps.classify.outputs.title != ''
+      - name: Title, labels and the bot comment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           ISSUE: ${{ github.event.issue.number }}
-          CURRENT: ${{ github.event.issue.title }}
-          TITLE: ${{ steps.classify.outputs.title }}
+          CURRENT_TITLE: ${{ github.event.issue.title }}
         run: |
-          if [ "$CURRENT" != "$TITLE" ]; then
-            gh issue edit "$ISSUE" --title "$TITLE"
+          get() { python3 -c 'import json,sys; v=json.load(open("triage.json")).get(sys.argv[1], ""); print("\n".join(v) if isinstance(v, list) else v)' "$1"; }
+          title=$(get title)
+          key=$(get device_key)
+          # Only replace the form's default title, never one the reporter wrote.
+          case "$CURRENT_TITLE" in
+            "Device support request"*|"") [ -n "$title" ] && gh issue edit "$ISSUE" --repo "$REPO" --title "$title" ;;
+          esac
+
+          # Drop old status:/confidence: labels so an edited request does not keep a stale verdict.
+          for old in $(gh issue view "$ISSUE" --repo "$REPO" --json labels --jq '.labels[].name | select(startswith("status:") or startswith("confidence:"))'); do
+            gh issue edit "$ISSUE" --repo "$REPO" --remove-label "$old" >/dev/null
+          done
+          get labels | while IFS= read -r label; do
+            [ -z "$label" ] && continue
+            gh label create "$label" --repo "$REPO" --color ededed >/dev/null 2>&1 || true
+            gh issue edit "$ISSUE" --repo "$REPO" --add-label "$label" >/dev/null
+          done
+
+          {
+            echo "<!-- device-bot -->"
+            get comment
+            if [ -n "$key" ]; then
+              label="device:$(echo "$key" | tr ':' '-' | tr 'A-F' 'a-f')"
+              others=$(gh issue list --repo "$REPO" --state all --label "$label" --json number,title,state \
+                --jq "[.[] | select(.number != $ISSUE) | \"- #\(.number) \(.title) (\(.state | ascii_downcase))\"] | join(\"\n\")")
+              prs=$(gh pr list --repo "$REPO" --state open --search "\"$key\" in:title,body" --json number,title \
+                --jq '[.[] | "- #\(.number) \(.title)"] | join("\n")')
+              [ -n "$others" ] && printf '\nOther requests for `%s`:\n%s\n' "$key" "$others"
+              [ -n "$prs" ] && printf '\nOpen pull requests that mention `%s`:\n%s\n' "$key" "$prs"
+            fi
+            echo
+            echo "<sub>Automatic triage. Edit the issue to run it again.</sub>"
+          } > comment.md
+
+          existing=$(gh api "repos/$REPO/issues/$ISSUE/comments" --paginate \
+            --jq '[.[] | select(.user.type == "Bot" and (.body | startswith("<!-- device-bot -->")))][0].id // empty')
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@comment.md >/dev/null
+          else
+            gh issue comment "$ISSUE" --repo "$REPO" --body-file comment.md
           fi
 
-      - name: Apply labels
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE: ${{ github.event.issue.number }}
-          LABELS: ${{ steps.classify.outputs.labels }}
-        run: |
-          while IFS= read -r label; do
-            [ -z "$label" ] && continue
-            gh label create "$label" --color ededed --force >/dev/null 2>&1 || true
-            gh issue edit "$ISSUE" --add-label "$label" >/dev/null
-          done <<< "$LABELS"
-
-      - name: Group with the other issues and pull requests for this device
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE: ${{ github.event.issue.number }}
-          REPO: ${{ github.repository }}
-          KEY: ${{ steps.classify.outputs.device_key }}
-          COMMENT: ${{ steps.classify.outputs.comment }}
-        run: |
-          label="device:$(echo "$KEY" | tr ':' '-' | tr 'A-F' 'a-f')"
-          others=$(gh issue list --repo "$REPO" --state all --label "$label" --json number,title,state \
-            --jq "[.[] | select(.number != ($ISSUE | tonumber)) | \"- #\(.number) \(.title) (\(.state))\"] | join(\"\\n\")")
-          prs=$(gh pr list --repo "$REPO" --state open --search "$KEY in:body" --json number,title \
-            --jq "[.[] | \"- #\(.number) \(.title)\"] | join(\"\\n\")")
-          {
-            echo "$COMMENT"
-            if [ -n "$others" ]; then
-              echo
-              echo "Other issues for \`$KEY\`:"
-              echo "$others"
-            fi
-            if [ -n "$prs" ]; then
-              echo
-              echo "Open pull requests that mention \`$KEY\`:"
-              echo "$prs"
-            fi
-          } > comment.md
-          gh issue comment "$ISSUE" --repo "$REPO" --body-file comment.md
-
   auto-pr:
-    needs: triage
-    if: needs.triage.outputs.classification == 'pid-add'
+    if: github.event.action == 'labeled' && github.event.label.name == 'auto-pr'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       issues: write
       pull-requests: write
     env:
-      GH_TOKEN: ${{ secrets.AUTO_PR_TOKEN }}
+      # A personal token lets CI run on the new pull request; GITHUB_TOKEN works too, without CI.
+      GH_TOKEN: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
       ISSUE: ${{ github.event.issue.number }}
-      VID: ${{ needs.triage.outputs.vid }}
-      PID: ${{ needs.triage.outputs.pid }}
-      TARGET: ${{ needs.triage.outputs.target }}
+      SENDER: ${{ github.event.sender.login }}
+      BASE: ${{ github.event.repository.default_branch }}
     steps:
-      - name: Check the token
+      - name: Only maintainers can approve
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "AUTO_PR_TOKEN is not set" >&2
-            exit 1
-          fi
+          permission=$(gh api "repos/$REPO/collaborators/$SENDER/permission" --jq .permission)
+          case "$permission" in
+            admin|maintain|write) echo "approved by $SENDER ($permission)" ;;
+            *) echo "$SENDER has $permission access, not enough to approve" >&2; exit 1 ;;
+          esac
 
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.AUTO_PR_TOKEN }}
+          token: ${{ secrets.AUTO_PR_TOKEN || secrets.GITHUB_TOKEN }}
 
-      - name: Write the issue body
+      - name: Write the change
         env:
           EVENT_PATH: ${{ github.event_path }}
         run: |
-          python3 - <<'PY'
-          import json, os, pathlib
-          event = json.load(open(os.environ["EVENT_PATH"]))
-          pathlib.Path("issue-body.txt").write_text(event["issue"].get("body") or "")
-          PY
+          python3 -c 'import json,os,pathlib; e=json.load(open(os.environ["EVENT_PATH"])); pathlib.Path("issue-body.txt").write_text(e["issue"].get("body") or "")'
+          key=$(python3 scripts/triage_device.py --body-file issue-body.txt | python3 -c 'import json,sys; print(json.load(sys.stdin).get("device_key",""))')
+          label="device:$(echo "$key" | tr ':' '-' | tr 'A-F' 'a-f')"
+          fixes=$(gh issue list --repo "$REPO" --state open --label "$label" --json number --jq '[.[].number] | join(",")')
+          if ! python3 scripts/auto_pr.py --body-file issue-body.txt --issue "$ISSUE" --fixes "$fixes" > pr.json 2> error.txt; then
+            gh issue comment "$ISSUE" --repo "$REPO" --body "The bot did not open a pull request: $(cat error.txt | tail -1)"
+            gh issue edit "$ISSUE" --repo "$REPO" --remove-label auto-pr >/dev/null || true
+            exit 1
+          fi
+          cat pr.json
+          rm -f issue-body.txt error.txt
 
-      - name: Find the issues this pull request fixes
-        id: fixes
+      - name: Open or update the draft pull request
         run: |
-          label="device:$(echo "$VID-$PID" | tr 'A-F' 'a-f')"
-          gh issue list --repo "$REPO" --state open --label "$label" --json number --jq '.[].number' | paste -sd, - > fixes.txt
-          echo "issues=$(cat fixes.txt)" >> "$GITHUB_OUTPUT"
-
-      - name: Apply the device entry
-        run: |
-          python3 scripts/auto_pr.py --body-file issue-body.txt --issue "$ISSUE" --target "$TARGET" --fixes "${{ steps.fixes.outputs.issues }}" > pr.json
-
-      - name: Create or update the pull request
-        run: |
-          branch=$(python3 -c 'import json; print(json.load(open("pr.json"))["branch"])')
-          title=$(python3 -c 'import json; print(json.load(open("pr.json"))["title"])')
-          commit=$(python3 -c 'import json; print(json.load(open("pr.json"))["commit_message"])')
-          python3 -c 'import json; open("pr-body.md","w").write(json.load(open("pr.json"))["body"])'
-          python3 -c 'import json; open("files.txt","w").write("\n".join(json.load(open("pr.json"))["files"]))'
-          label="device:$(echo "$VID-$PID" | tr 'A-F' 'a-f')"
-          gh label create "$label" --color ededed --force >/dev/null 2>&1 || true
-          existing=$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number')
+          field() { python3 -c 'import json,sys; v=json.load(open("pr.json"))[sys.argv[1]]; print("\n".join(v) if isinstance(v, list) else v)' "$1"; }
+          branch=$(field branch)
+          field body > pr-body.md
+          existing=$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
-            gh pr view "$existing" --repo "$REPO" --json body --jq .body > existing-body.md
-            python3 -c 'import pathlib; body=pathlib.Path("existing-body.md").read_text(); new=pathlib.Path("pr-body.md").read_text(); missing=[line for line in new.splitlines() if line.startswith("Fixes #") and line not in body]; body=("\n".join(missing)+"\n"+body) if missing else body; pathlib.Path("existing-body.md").write_text(body)'
-            gh pr edit "$existing" --repo "$REPO" --body-file existing-body.md --add-label "$label"
+            gh pr view "$existing" --repo "$REPO" --json body --jq .body > old-body.md
+            python3 - <<'PY'
+          import pathlib
+          old = pathlib.Path("old-body.md").read_text()
+          new = [l for l in pathlib.Path("pr-body.md").read_text().splitlines() if l.startswith("Fixes #") and l not in old]
+          pathlib.Path("old-body.md").write_text(("\n".join(new) + "\n" + old) if new else old)
+          PY
+            gh pr edit "$existing" --repo "$REPO" --body-file old-body.md
+            gh issue comment "$ISSUE" --repo "$REPO" --body "Added to the open pull request #$existing."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          while IFS= read -r file; do git add "$file"; done < files.txt
-          printf '%s\n' "$commit" > commit-message.txt
-          git commit -F commit-message.txt
-          git push origin "$branch"
-          gh pr create --repo "$REPO" --head "$branch" --base "${{ github.event.repository.default_branch }}" --title "$title" --body-file pr-body.md --label "$label" > pr-url.txt
-          pr_number=$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number')
-          gh issue comment "$ISSUE" --repo "$REPO" --body "A pull request was opened: #$pr_number"
+          field files | while IFS= read -r file; do git add -- "$file"; done
+          git commit -q -m "$(field commit_message)"
+          git push -q origin "$branch"
+          gh label create "confidence:$(field confidence)" --repo "$REPO" --color ededed >/dev/null 2>&1 || true
+          url=$(gh pr create --repo "$REPO" --draft --base "$BASE" --head "$branch" \
+            --title "$(field title)" --body-file pr-body.md --label "confidence:$(field confidence)")
+          gh issue comment "$ISSUE" --repo "$REPO" --body "Draft pull request: $url. It needs one battery reading on real hardware before it is merged; the steps are in the pull request."
