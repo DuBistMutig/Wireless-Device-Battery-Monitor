@@ -12,8 +12,9 @@
     1. the status.json snapshot the running app keeps in
        %LOCALAPPDATA%\WirelessBattery\status.json (rewritten after every poll,
        so YASB never polls the receivers a second time);
-    2. `WirelessBattery.exe --json`, when the app is not running or the
-       snapshot is older than three minutes;
+    2. `BatteryHub.exe --json`, when the app is not running or the
+       snapshot is older than three minutes (v1.1+ prints a bare device array;
+       the script also reads the older document with a "devices" field);
     3. legacy `--list` text parsing, for app versions without --json.
 
     The snapshot already applies the app settings: devices hidden in the app
@@ -27,6 +28,16 @@
     lowest (default) shows the device with the lowest battery percentage.
     all shows every visible device. first shows the first one in app order.
 
+.PARAMETER OnlyKind
+    Restrict the devices to one kind: headset, mouse, keyboard, gamepad, phone or other.
+    Empty means every kind.
+
+.PARAMETER OnlyKey
+    Keep only devices whose key contains this text (case-insensitive), e.g. "atknk:1216".
+
+.PARAMETER OnlyName
+    Keep only devices whose name contains this text (case-insensitive).
+
 .PARAMETER JsonFile
     Test helper: read a status.json document from this file.
 
@@ -37,6 +48,9 @@
 param(
     [ValidateSet('lowest', 'all', 'first')]
     [string]$Mode = 'lowest',
+    [string]$OnlyKind,
+    [string]$OnlyKey,
+    [string]$OnlyName,
     [string]$JsonFile,
     [string]$ListFile
 )
@@ -62,6 +76,15 @@ $TooltipTitle = 'Wireless Battery'
 $LogFile = Join-Path $env:TEMP 'wireless-battery-yasb.log'
 $TimeoutMs = 20000
 $SnapshotMaxAgeSec = 180   # three polls; older means the app is gone
+
+# Device selection defaults, used when the matching parameter is not passed in
+# run_cmd. Edit these, or add -OnlyKind/-OnlyKey/-OnlyName to run_cmd in YASB.
+$DefaultOnlyKind = ''   # e.g. 'mouse' to ignore wired keyboards from --json
+$DefaultOnlyKey  = ''   # e.g. 'atknk:' for one receiver
+$DefaultOnlyName = ''   # e.g. 'ATK' for one device name
+if (-not $PSBoundParameters.ContainsKey('OnlyKind')) { $OnlyKind = $DefaultOnlyKind }
+if (-not $PSBoundParameters.ContainsKey('OnlyKey'))  { $OnlyKey  = $DefaultOnlyKey }
+if (-not $PSBoundParameters.ContainsKey('OnlyName')) { $OnlyName = $DefaultOnlyName }
 
 $script:UpdatedUtc = $null
 
@@ -102,11 +125,20 @@ function Write-RawOutput {
 }
 
 function Find-AppExe {
+    # Version 1.1.0 renamed WirelessBattery.exe to BatteryHub.exe, but upgrades
+    # keep the old "Wireless Battery" install folder. Look for both names in
+    # both folders, then fall back to the uninstall registry and PATH.
     $candidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\BatteryHub\BatteryHub.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Wireless Battery\BatteryHub.exe'),
+        (Join-Path $env:ProgramFiles 'BatteryHub\BatteryHub.exe'),
+        (Join-Path $env:ProgramFiles 'Wireless Battery\BatteryHub.exe'),
         (Join-Path $env:LOCALAPPDATA 'Programs\Wireless Battery\WirelessBattery.exe'),
         (Join-Path $env:ProgramFiles 'Wireless Battery\WirelessBattery.exe')
     )
     if (${env:ProgramFiles(x86)}) {
+        $candidates += (Join-Path ${env:ProgramFiles(x86)} 'BatteryHub\BatteryHub.exe')
+        $candidates += (Join-Path ${env:ProgramFiles(x86)} 'Wireless Battery\BatteryHub.exe')
         $candidates += (Join-Path ${env:ProgramFiles(x86)} 'Wireless Battery\WirelessBattery.exe')
     }
     foreach ($path in $candidates) {
@@ -124,15 +156,22 @@ function Find-AppExe {
         if (-not (Test-Path $root)) { continue }
         foreach ($entry in (Get-ChildItem $root -ErrorAction SilentlyContinue)) {
             $props = Get-ItemProperty -LiteralPath $entry.PSPath -ErrorAction SilentlyContinue
-            if ($props -and $props.DisplayName -like 'Wireless Battery*' -and $props.InstallLocation) {
-                $exe = Join-Path $props.InstallLocation 'WirelessBattery.exe'
+            if (-not $props -or -not $props.InstallLocation) { continue }
+            $display = [string]$props.DisplayName
+            if ($display -like 'BatteryHub*') { $names = @('BatteryHub.exe', 'WirelessBattery.exe') }
+            elseif ($display -like 'Wireless Battery*') { $names = @('WirelessBattery.exe', 'BatteryHub.exe') }
+            else { $names = @() }
+            foreach ($name in $names) {
+                $exe = Join-Path $props.InstallLocation $name
                 if (Test-Path -LiteralPath $exe) { return (Resolve-Path -LiteralPath $exe).Path }
             }
         }
     }
 
-    $command = Get-Command 'WirelessBattery.exe' -ErrorAction SilentlyContinue
-    if ($command) { return $command.Source }
+    foreach ($name in @('BatteryHub.exe', 'WirelessBattery.exe')) {
+        $command = Get-Command $name -ErrorAction SilentlyContinue
+        if ($command) { return $command.Source }
+    }
     return $null
 }
 
@@ -181,16 +220,31 @@ function Get-SnapshotPath {
 function ConvertFrom-StatusJson {
     param([string]$Json)
     if (-not $Json -or -not $Json.Trim()) { return $null }
+
+    # An empty "--json" array is flattened by ConvertFrom-Json into $null; keep
+    # it an empty list so the widget can hide cleanly without an --list fallback.
+    if ($Json -match '^\s*\[\s*\]\s*$') {
+        $script:UpdatedUtc = $null
+        return ,@()
+    }
+
     try {
         $data = $Json | ConvertFrom-Json
     } catch {
         Write-Log ('ERROR parsing status JSON: ' + $_.Exception.Message)
         return $null
     }
-    if ($null -eq $data -or $null -eq $data.devices) { return $null }
+    if ($null -eq $data) { return $null }
+
+    # status.json is a document with a "devices" field. Since 1.1.0, --json
+    # prints a bare array of devices with "level" instead of "levelText"; read
+    # both shapes so the fallback works with old and new app versions.
+    $isArray = $data -is [System.Array]
+    if (-not $isArray -and $null -eq $data.devices) { return $null }
+    $items = if ($isArray) { @($data) } else { @($data.devices) }
 
     $updated = $null
-    if ($data.updated) {
+    if (-not $isArray -and $data.updated) {
         try {
             $updated = [datetime]::Parse([string]$data.updated, [Globalization.CultureInfo]::InvariantCulture,
                 [Globalization.DateTimeStyles]::RoundtripKind)
@@ -202,7 +256,7 @@ function ConvertFrom-StatusJson {
 
     $devices = New-Object System.Collections.Generic.List[object]
     $index = 0
-    foreach ($d in @($data.devices)) {
+    foreach ($d in $items) {
         if ($null -eq $d) { continue }
         if ($d.connected -eq $false) { continue }
 
@@ -213,18 +267,29 @@ function ConvertFrom-StatusJson {
         $kind = 'other'
         if ($d.kind) { $kind = ([string]$d.kind).ToLowerInvariant() }
 
+        $levelText = ''
+        if ($null -ne $d.PSObject.Properties['levelText']) { $levelText = [string]$d.levelText }
+        elseif ($null -ne $d.PSObject.Properties['level']) { $levelText = [string]$d.level }
+
+        $live = $true
+        if ($null -ne $d.PSObject.Properties['live']) { $live = [bool]$d.live }
+
+        $low = (-not [bool]$d.charging) -and $percent -ge 0 -and $percent -le $LowPercent
+        if ($null -ne $d.PSObject.Properties['low']) { $low = [bool]$d.low }
+
         $devices.Add([pscustomobject]@{
                 key        = [string]$d.key
                 name       = [string]$d.name
                 kind       = $kind
                 via        = [string]$d.via
                 percent    = $percent
-                live       = [bool]$d.live
-                levelText  = [string]$d.levelText
+                live       = $live
+                levelText  = $levelText
                 detail     = [string]$d.detail
                 charging   = [bool]$d.charging
                 asleep     = [bool]$d.asleep
                 connected  = $true
+                low        = $low
                 millivolts = $millivolts
                 index      = $index
             })
@@ -437,7 +502,7 @@ function Get-Devices {
         return Get-DevicesFromList $text
     }
 
-    Write-Log 'ERROR: WirelessBattery.exe not found and no snapshot'
+    Write-Log 'ERROR: BatteryHub.exe (or WirelessBattery.exe) not found and no snapshot'
     return $null
 }
 
@@ -512,6 +577,9 @@ function Build-WidgetJson {
     if ($null -eq $devices) { return New-EmptyWidgetJson }
 
     $visible = @($devices | Where-Object { $_.connected })
+    if ($OnlyKind) { $visible = @($visible | Where-Object { $_.kind -eq ([string]$OnlyKind).ToLowerInvariant() }) }
+    if ($OnlyKey)  { $visible = @($visible | Where-Object { [string]$_.key -like '*' + $OnlyKey + '*' }) }
+    if ($OnlyName) { $visible = @($visible | Where-Object { [string]$_.name -like '*' + $OnlyName + '*' }) }
     if ($visible.Count -eq 0) { return New-EmptyWidgetJson }
 
     $shown = @()

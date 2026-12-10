@@ -16,9 +16,10 @@ The app writes a snapshot to `%LOCALAPPDATA%\WirelessBattery\status.json` after 
 (less than three minutes old), so YASB does not poll the receivers a second time while the app is
 running.
 
-When the app is not running, the script runs `WirelessBattery.exe --json`, which polls the devices
-and prints the same document. App versions without `--json` still work: the script falls back to
-parsing `--list`.
+When the app is not running, the script runs `BatteryHub.exe --json` (the app was renamed from
+*Wireless Battery* in 1.1.0) and reads the devices itself. Since 1.1.0 `--json` prints a bare array
+instead of the `status.json` document; the script understands both shapes. Older app versions
+without `--json` still work through the `--list` fallback.
 
 The snapshot is written after every poll, so YASB's own interval only limits how quickly it picks
 up a change. Keep `run_interval` at 60 seconds or higher; polling faster does not update the data
@@ -26,8 +27,9 @@ any faster.
 
 ## Requirements
 
-- Wireless Battery with `--json` support (this version) for device types, last-known values and the
-  snapshot. Older versions only work through the `--list` fallback.
+- BatteryHub (formerly Wireless Battery) with `--json` support for device types, last-known values
+  and the snapshot. Older versions only work through the `--list` fallback. After the rename the
+  settings and the snapshot still live in `%LOCALAPPDATA%\WirelessBattery`.
 - A Nerd Font in the YASB stylesheet, e.g. `JetBrainsMono NFP` (the glyphs are from Material
   Design Icons).
 
@@ -80,7 +82,7 @@ any faster.
 
 ## The JSON contract
 
-`status.json` and `--json` print the same document:
+`status.json` (rewritten after every poll) is this document:
 
 ```json
 {
@@ -111,7 +113,7 @@ any faster.
 |---|---|
 | `version` | Document version, currently `1`. |
 | `updated` | UTC time of the poll, ISO 8601. |
-| `source` | `snapshot` for `status.json`, `cli` for `--json`. |
+| `source` | `snapshot` (only in `status.json`). |
 | `key` | Stable device id (the same value the app uses for hiding and ordering). |
 | `kind` | `headset`, `mouse`, `keyboard`, `gamepad`, `phone` or `other`. |
 | `percent` | The percentage the app would show: the live value, or the last known value while the device sleeps, or `-1` when nothing is known. |
@@ -125,6 +127,11 @@ any faster.
 The device list is already in the app's order, with devices hidden in the app
 (`HiddenDevices`) and, when `HideLastKnownDevices` is on, sleeping devices removed first.
 
+`BatteryHub.exe --json` (1.1 and newer) prints a bare array instead: the same `key`, `name`, `via`,
+`kind`, `percent`, `detail`, `charging`, `asleep`, `connected` and `millivolts`, with `level` for
+`levelText`. The script normalises both shapes, so the snapshot and the fallback show the same icon
+and percentage.
+
 ## Choosing what the label shows
 
 At the top of the script:
@@ -133,15 +140,32 @@ At the top of the script:
 $LowPercent = 15
 $Separator = '  '
 $UseHtmlColors = $true
+$DefaultOnlyKind = ''   # e.g. 'mouse'
+$DefaultOnlyKey  = ''   # e.g. 'atknk:' for one receiver
+$DefaultOnlyName = ''   # e.g. 'ATK' for one device name
 ```
 
-`-Mode` selects the device(s):
+Three filters choose **which** devices are considered (all optional, case-insensitive):
+
+- `-OnlyKind mouse` — only that device kind (`headset`, `mouse`, `keyboard`, `gamepad`, `phone`, `other`);
+- `-OnlyKey atknk:1216` — only devices whose key contains that text;
+- `-OnlyName ATK` — only devices whose name contains that text.
+
+They can also be set as the defaults above, which is handy when the script is copied once and the
+YASB config is left untouched. Then `-Mode` picks among the remaining devices:
 
 - `lowest` (default) — the device with the lowest known percentage;
-- `all` — every visible device;
-- `first` — the first device in the app's order.
+- `all` — every remaining device;
+- `first` — the first remaining device in the app's order.
 
-Pass it through `run_cmd`: `... wireless-battery-yasb.ps1 -Mode all`.
+Pass them through `run_cmd`, e.g.:
+
+```yaml
+run_cmd: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File %USERPROFILE%\.config\yasb\wireless-battery-yasb.ps1 -OnlyKind mouse'
+```
+
+The snapshot only contains devices the app shows; `--json` also lists wired devices such as a USB
+keyboard. Use `-OnlyKind mouse` (or `-OnlyKey ...`) if the widget must ignore them.
 
 Colours are inline HTML in the label: blue for charging (plus a bolt), gray for a sleeping device,
 red at or below `$LowPercent`.
@@ -174,7 +198,7 @@ It prints one JSON line. When no device is visible it prints an object with an e
 errors are in `%USERPROFILE%\.config\yasb\yasb.log`.
 
 - **Empty label:** is the app running (snapshot fresh) or the exe reachable? Check
-  `WirelessBattery.exe --json`.
+  `BatteryHub.exe --json` (or `WirelessBattery.exe --json` on older versions).
 - **Literal `{data[label]}` on the bar:** the script printed `null` (older versions did that when
   every device was asleep) or failed. Update `wireless-battery-yasb.ps1` and check the log.
 - **Values stop updating:** the snapshot is more than three minutes old, so the script switched to

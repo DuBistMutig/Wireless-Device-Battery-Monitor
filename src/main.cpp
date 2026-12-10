@@ -1020,7 +1020,6 @@ void UpdateWidget() {
     }
     if (tip.empty()) tip = std::wstring(L"BatteryHub: ") + T(L"No devices with battery info found");
     widget::SetItems(items, tip);
-    UpdateStatusSnapshot();
 }
 
 // %LOCALAPPDATA%\WirelessBattery\status.json for external tools (PR #378: YASB, Rainmeter, scripts): the
@@ -1169,6 +1168,10 @@ void OnResults(std::vector<DeviceStatus>& results) {
     Reconcile();  // react to the new device list now, not at the next timer tick
     UpdatePlaceholder();
     UpdateWidget();
+    // Write the snapshot here, not in UpdateWidget(): that function returns early
+    // when the taskbar widget is unavailable (tray-icon mode), and YASB must
+    // still see the devices after every poll.
+    UpdateStatusSnapshot();
     memory_trim::Soon();  // the poll (HID, Bluetooth, drivers) is done: give its pages back until the next one
 }
 
@@ -1238,6 +1241,7 @@ void SetHideLastKnown(bool on) {
     for (auto& [k, e] : g_entries) ApplyEntry(e);
     UpdatePlaceholder();
     UpdateWidget();
+    UpdateStatusSnapshot();
 }
 
 void SetTrayWhenEmpty(bool on) {
@@ -1446,6 +1450,7 @@ void ToggleHidden(const std::wstring& key) {
     if (it != g_entries.end()) ApplyEntry(it->second);
     UpdatePlaceholder();
     UpdateWidget();
+    UpdateStatusSnapshot();
 }
 
 void RenameDevice(const std::wstring& key) {
@@ -1463,6 +1468,7 @@ void RenameDevice(const std::wstring& key) {
     it = g_entries.find(key);
     if (it != g_entries.end()) ApplyEntry(it->second);
     UpdateWidget();
+    UpdateStatusSnapshot();
 }
 
 void ResetDeviceName(const std::wstring& key) {
@@ -1471,6 +1477,7 @@ void ResetDeviceName(const std::wstring& key) {
     auto it = g_entries.find(key);
     if (it != g_entries.end()) ApplyEntry(it->second);
     UpdateWidget();
+    UpdateStatusSnapshot();
 }
 
 void SetAlertOverride(const std::wstring& key, int threshold) {
@@ -1497,6 +1504,7 @@ void MoveEntry(const std::wstring& key, int dir) {
     g_order = order;
     SaveOrder();
     UpdateWidget();
+    UpdateStatusSnapshot();
 }
 
 void ShowHistory(const std::wstring& key) {
