@@ -101,8 +101,9 @@ bool NovaFamily(HidDev& d, USHORT pid, DeviceStatus& s) {
         s.connected = r[1] != 0x02;
         s.percent = Clamp100(r[3]);
         s.charging = r[4] == 0x01;
-    } else if (pid == 0x230A) {  // Arctis GameBuds: lowest of the buds that are out of the case
-        s = Headset(pid, L"SteelSeries Arctis GameBuds");
+    } else if (pid == 0x230A || pid == 0x2317) {  // Arctis GameBuds (X): lowest of the buds that are out of the case
+        // GameBuds X (2317): the same 00 B0 reply, recorded with both buds out of the case.
+        s = Headset(pid, pid == 0x2317 ? L"SteelSeries Arctis GameBuds X" : L"SteelSeries Arctis GameBuds");
         int lvl = -1;
         if (r[3] == 0x03) lvl = r[5];
         if (r[4] == 0x03) lvl = lvl < 0 ? r[6] : std::min<int>(lvl, r[6]);
@@ -272,8 +273,9 @@ const Model kModels[] = {
     { { 0x1260, 0x12AD, 0x1252 }, PageFF43, Arctis7 },
     { { 0x12C2 }, Iface0, Arctis9 },
     { { 0x1290 }, Iface0, ArctisProWireless },
-    { { 0x12E0, 0x225D }, Iface4, NovaProWireless },
-    { { 0x220E, 0x2212, 0x2216, 0x2236, 0x2269, 0x226D, 0x2232, 0x2253, 0x230A, 0x2202, 0x22A1, 0x227E, 0x2206, 0x2258, 0x229E,
+    // 12E5: another Nova Pro Wireless base station id (listed with 12E0); untested.
+    { { 0x12E0, 0x12E5, 0x225D }, Iface4, NovaProWireless },
+    { { 0x220E, 0x2212, 0x2216, 0x2236, 0x2269, 0x226D, 0x2232, 0x2253, 0x230A, 0x2317, 0x2202, 0x22A1, 0x227E, 0x2206, 0x2258, 0x229E,
         0x22AD, 0x223A, 0x22A9, 0x227A, 0x22A4, 0x22A5, 0x220A, 0x22A7 },
       PageFFC0, NovaFamily },
     { AeroxPids(), Iface3, Aerox },

@@ -132,6 +132,9 @@ int main() {
     wchar_t* invalid[] = { exe, mode };
     assert(updates::RunApplyMode(1, normal) == -1);
     assert(updates::RunApplyMode(2, invalid) == 2);
+    // A normal start (no --update-finished) reports nothing and leaves any pending update alone.
+    assert(updates::ReportFinishedUpdate(L"test.exe") == nullptr);
+    assert(updates::ReportFinishedUpdate(nullptr) == nullptr);
     assert(!updates::FindInstallation(updates::ExecutablePath()).valid);
     // Downloads go to the app's own folder, %LOCALAPPDATA%\WirelessBattery\updates\<32 hex>, not %TEMP%.
     std::wstring root = updates::DownloadRoot();

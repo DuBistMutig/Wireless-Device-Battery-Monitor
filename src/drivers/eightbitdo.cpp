@@ -9,6 +9,9 @@
 //    * 2DC8:6003 / 6006  8BitDo Pro 2
 //    * 2DC8:6001 / 6101  8BitDo SN30 Pro
 //    * 2DC8:6000 / 6100  8BitDo SF30 Pro
+//    * 2DC8:3106  8BitDo Ultimate Wireless / Pro 2 wired (as Linux xpad names it); shown under its own USB
+//                 product name. Untested here: in X-input mode the pad itself is not a HID device and only
+//                 the vendor channel below can answer.
 //    Layout reference: SDL, src/joystick/hidapi/SDL_hidapi_8bitdo.c (HandleStatePacket).
 //
 // 2. Vendor config/telemetry channel (usage page FF7A or FFA0, usage 0001, 64-byte reports,
@@ -52,7 +55,7 @@ const USHORT kPidDongle = 0x6013;
 const USHORT kPidDongle24GIdle = 0x3109;
 const int kReportLen = 34;  // Ultimate 2 v1.02 firmware sends 12-byte reports without battery
 
-struct Model { USHORT pid; const wchar_t* name; bool needsFeature06; };
+struct Model { USHORT pid; const wchar_t* name; bool needsFeature06; };  // name nullptr: the USB product name
 const Model kModels[] = {
     { 0x310B, L"8BitDo Ultimate 2 Wireless", false },
     { 0x6012, L"8BitDo Ultimate 2 Wireless", false },
@@ -73,6 +76,7 @@ const Model kModels[] = {
     { 0x6101, L"8BitDo SN30 Pro", true },
     { 0x6000, L"8BitDo SF30 Pro", true },
     { 0x6100, L"8BitDo SF30 Pro", true },
+    { 0x3106, nullptr, false },
 };
 
 const Model* FindModel(USHORT pid) {
@@ -84,7 +88,7 @@ const Model* FindModel(USHORT pid) {
 bool IsUltimate2(USHORT pid) { return pid == 0x310B || pid == 0x6012 || pid == 0x6013; }
 
 std::wstring ModelName(const HidColl& c) {
-    if (const Model* m = FindModel(c.pid)) return m->name;
+    if (const Model* m = FindModel(c.pid); m && m->name) return m->name;
     std::wstring prod = HidProduct(c);
     if (!prod.empty()) {
         if (prod.rfind(L"8BitDo", 0) == 0 || prod.rfind(L"8Bitdo", 0) == 0) return prod;

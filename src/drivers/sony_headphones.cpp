@@ -12,6 +12,7 @@
 #include <ws2bth.h>
 
 #include "drivers.h"
+#include "bt_session_gate.h"
 #include "sony_headphones_protocol.h"
 
 #include <setupapi.h>
@@ -204,10 +205,22 @@ std::wstring Pct(int v) { return v >= 0 ? std::to_wstring(v) + L"%" : L"-"; }
 
 void PollSonyHeadphones(PollContext& ctx) {
     std::vector<Headphones> list = FindConnectedSony();
+    static bt_session::Gate<DeviceStatus> gate;  // see bt_session_gate.h
+    std::vector<std::uint64_t> connected;
+    for (const Headphones& h : list) connected.push_back(h.addr);
+    gate.Keep(connected);
     if (list.empty() || !StartWinsock()) return;
     for (const Headphones& h : list) {
+        const ULONGLONG now = GetTickCount64();
+        if (!gate.MayOpen(h.addr, now)) {
+            if (const DeviceStatus* last = gate.Last(h.addr)) ctx.out.push_back(*last);
+            continue;
+        }
         SonyMdr::Battery b;
-        if (!ReadBattery(h.addr, kMdrV1, b) && !ReadBattery(h.addr, kMdrV2, b)) continue;
+        if (!ReadBattery(h.addr, kMdrV1, b) && !ReadBattery(h.addr, kMdrV2, b)) {
+            gate.Failed(h.addr, now);
+            continue;
+        }
         DeviceStatus s;
         s.key = L"sonymdr:" + h.addrText;
         s.name = h.name;  // the same name the Bluetooth fallback uses, so it skips these headphones
@@ -223,6 +236,7 @@ void PollSonyHeadphones(PollContext& ctx) {
             if (b.caseLevel >= 0) s.batteries.push_back({ L"Case", b.caseLevel, false, false });
         }
         s.graceSec = 180;  // a busy link (Headphones Connect open on a phone) should not make them flicker
+        gate.Succeeded(h.addr, now, s);
         ctx.out.push_back(s);
     }
 }

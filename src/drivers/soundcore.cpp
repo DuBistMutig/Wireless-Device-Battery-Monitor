@@ -13,6 +13,7 @@
 #include <ws2bth.h>
 
 #include "drivers.h"
+#include "bt_session_gate.h"
 #include "soundcore_protocol.h"
 
 #include <setupapi.h>
@@ -258,13 +259,22 @@ std::wstring Pct(int v) { return v >= 0 ? std::to_wstring(v) + L"%" : L"-"; }
 
 void PollSoundcore(PollContext& ctx) {
     std::vector<SoundcoreDev> list = FindConnectedSoundcore();
+    static bt_session::Gate<int> gate;  // see bt_session_gate.h; the level is kept in g_modelCache
+    std::vector<std::uint64_t> connected;
+    for (const SoundcoreDev& d : list) connected.push_back(d.addr);
+    gate.Keep(connected);
     if (list.empty() || !StartWinsock()) return;
     for (const SoundcoreDev& d : list) {
         CachedModel& cache = g_modelCache[d.addr];
         Soundcore::BatteryStatus st;
         bool ok = false;
-        for (const GUID& svc : d.services) {
-            if (QueryDevice(d, svc, st)) { ok = true; break; }
+        const ULONGLONG now = GetTickCount64();
+        if (gate.MayOpen(d.addr, now)) {
+            for (const GUID& svc : d.services) {
+                if (QueryDevice(d, svc, st)) { ok = true; break; }
+            }
+            if (ok && st.percent >= 0) gate.Succeeded(d.addr, now, st.percent);
+            else gate.Failed(d.addr, now);
         }
         if (ok && st.percent >= 0) {
             cache.lastPercent = st.percent;

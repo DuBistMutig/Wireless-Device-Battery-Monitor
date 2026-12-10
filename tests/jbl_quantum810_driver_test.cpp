@@ -82,6 +82,8 @@ bool HidDev::SetFeature(const std::vector<BYTE>& data) {
     setFeatures.push_back(data);
     return true;
 }
+// The full-length GET is only the fallback for 64-byte feature reports (Quantum 800); nothing answers it here.
+bool HidDev::GetFeature(BYTE, std::vector<BYTE>&) { return false; }
 std::wstring Hex4(USHORT v) {
     wchar_t text[8];
     swprintf(text, 8, L"%04X", v);

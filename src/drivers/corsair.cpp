@@ -9,6 +9,9 @@
 //    Slot routing: https://github.com/ckb-next/ckb-next/blob/master/src/daemon/usb_bragi.c
 //    and https://github.com/ckb-next/ckb-next/blob/master/src/daemon/keymap.c (process_input_urb).
 //    Requests use 08 | child id; replies identify that child as source 0..7.
+//    A receiver holds up to seven children (ids 1-7, targets 09..0F); its property 36 is a bitmask of the
+//    connected ones (bit i = child i), as ckb-next's bragi_update_dongle_subdevs reads it. A headset
+//    receiver such as the HS80 RGB Wireless (0A6B) can carry a Slipstream mouse in a later slot.
 //  * Compx mice (e.g. Corsair Sabre V2 Pro Ultralight Wireless, 1B1C:2B2A):
 //    17-byte report ID 08, command 03 = online status, command 04 = battery.
 //    Byte 6 = percent, byte 7 = charging, bytes 8-9 = millivolts, byte 16 = checksum.
@@ -21,7 +24,10 @@ namespace {
 
 const USHORT kVoidPids[] = { 0x1B1C, 0x1B27, 0x0A14, 0x0A16, 0x0A17, 0x0A1D, 0x0A1A, 0x1B2A, 0x1B23,
                              0x1B29, 0x0A55, 0x0A51, 0x0A52, 0x0A38, 0x0A4F, 0x0A2B, 0x0A75, 0x0A56 };
-const USHORT kBragiPids[] = { 0x2A08, 0x2A02, 0x0A97, 0x0A64, 0x0A62, 0x0A3E, 0x0A3D, 0x2B00 };
+// 2B22: the Scimitar Elite Wireless SE on its own USB cable (target 08 = the mouse itself; listed by
+// untested on the cable).
+// 1BDC / 1BA6: more Slipstream receivers with the same unnumbered GET.
+const USHORT kBragiPids[] = { 0x2A08, 0x2A02, 0x0A97, 0x0A64, 0x0A62, 0x0A3E, 0x0A3D, 0x2B00, 0x2B22, 0x1BDC, 0x1BA6 };
 
 // Corsair mice using the Compx battery protocol.
 struct CorsairCompxModel { USHORT pid; const wchar_t* name; };
@@ -113,6 +119,18 @@ const PairedModel* FindPaired(unsigned pid) {
     return nullptr;
 }
 
+constexpr BYTE kPropChildren = 0x36;  // receiver: bitmask of connected children (bit i = child i)
+
+// The targets to ask on a receiver: the children its bitmask names, or children 1-3 when it does not
+// answer property 36. Target 08 (the device itself, wired / Bluetooth) is always asked last.
+std::vector<BYTE> Targets(bool haveBits, unsigned bits) {
+    std::vector<BYTE> t;
+    for (int i = 1; i <= 7; i++)
+        if (haveBits ? ((bits >> i) & 1) != 0 : i <= 3) t.push_back((BYTE)(0x08 | i));
+    t.push_back(0x08);
+    return t;
+}
+
 // Corsair Compx battery protocol (17-byte reports).
 BYTE CorsairCompxChecksum(const BYTE* b) {
     unsigned sum = 0;
@@ -194,7 +212,9 @@ void PollCorsair(PollContext& ctx) {
             bool any = false;
             std::wstring product = HidProduct(*c);
             // Paired devices behind a receiver first, then the device itself (wired / Bluetooth).
-            for (BYTE target : { 0x09, 0x0A, 0x0B, 0x08 }) {
+            unsigned bits = 0;
+            bool haveBits = b.Get(0x08, kPropChildren, bits) && (bits & 0xFE) != 0;
+            for (BYTE target : Targets(haveBits, bits)) {
                 if (target == 0x08 && any) break;
                 unsigned level = 0;
                 bool ok = b.Get(target, 0x0F, level);
@@ -207,19 +227,30 @@ void PollCorsair(PollContext& ctx) {
                 // A receiver names itself, not the device behind it, and has mouse collections of its own.
                 // Property 12 is the paired device's product id (read-only); Corsair headsets use 0Axx.
                 unsigned devPid = 0;
-                if (target != 0x08 && b.Get(target, 0x12, devPid)) {
+                bool otherDevice = false;  // a paired device that is not a headset (Slipstream mouse / keyboard)
+                bool receiver = product.empty() || product.find(L"Receiver") != std::wstring::npos;
+                if (target != 0x08 && b.Get(target, 0x12, devPid) && devPid) {
                     if (const PairedModel* m = FindPaired(devPid)) {
                         s.name = m->name;
                         s.kind = m->kind;
                     } else if ((devPid >> 8) == 0x0A) {
                         s.kind = DeviceKind::Headset;
-                        if (product.find(L"Receiver") != std::wstring::npos) s.name = L"Corsair wireless headset";
+                        if (receiver) s.name = L"Corsair wireless headset";
+                    } else {
+                        otherDevice = true;
+                        // The receiver's own name ("... SLIPSTREAM WIRELESS USB Receiver") is not the device's.
+                        if (receiver) s.name = L"Corsair wireless device";
+                        if (s.kind == DeviceKind::Headset) s.kind = DeviceKind::Other;
                     }
                 }
                 // Corsair headsets and their receivers use product ids 0Axx (HS80 RGB receiver 0A6B names
                 // itself "... Wireless Gaming Receiver", and its collections look like a keyboard).
-                if (s.kind == DeviceKind::Other && (pid >> 8) == 0x0A) s.kind = DeviceKind::Headset;
-                if (s.kind == DeviceKind::Other) s.kind = KindFromCollections(ctx.colls, vid, pid);
+                // A mouse or keyboard behind a headset receiver keeps an unknown kind: those collections say nothing.
+                bool headsetReceiver = (pid >> 8) == 0x0A;
+                if (s.kind == DeviceKind::Other && headsetReceiver && !otherDevice) s.kind = DeviceKind::Headset;
+                if (s.kind == DeviceKind::Other && !(headsetReceiver && otherDevice)) s.kind = KindFromCollections(ctx.colls, vid, pid);
+                if (otherDevice && receiver && s.kind == DeviceKind::Mouse) s.name = L"Corsair wireless mouse";
+                if (otherDevice && receiver && s.kind == DeviceKind::Keyboard) s.name = L"Corsair wireless keyboard";
                 s.via = target == 0x08 ? L"USB / Bluetooth" : L"Corsair receiver";
                 s.percent = Clamp100((int)(level + 5) / 10);
                 unsigned charge = 0;

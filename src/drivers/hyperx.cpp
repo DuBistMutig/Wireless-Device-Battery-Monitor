@@ -11,8 +11,13 @@
 // github.com/radoslavchobanov/PlasmaNGenuity (MIT), see PulsefireDart;
 // the others follow github.com/Sapd/HeadsetControl.
 #include "drivers.h"
+#include "hyperx_stinger2_gate.h"
 
 #include <cmath>
+#include <map>
+
+// The clock the Cloud Stinger 2 gate runs on; tests replace it.
+ULONGLONG (*HyperXClock)() = [] { return (ULONGLONG)GetTickCount64(); };
 
 namespace {
 
@@ -46,7 +51,9 @@ bool Cloud3(const HidColl& c, DeviceStatus& s) {
     };
     std::vector<BYTE> r;
     if (!q(0x82, r)) return false;
-    s = Base(c.pid, (c.pid == 0x069F || c.pid == 0x0995) ? L"HyperX Cloud II Core Wireless" : L"HyperX Cloud III Wireless");
+    bool core = c.pid == 0x069F || c.pid == 0x0995 || c.pid == 0x0795;
+    // 0795 is the second id the Cloud II Core Wireless shows (e.g. while charging): one entry for both.
+    s = Base(c.pid == 0x0795 ? 0x0995 : c.pid, core ? L"HyperX Cloud II Core Wireless" : L"HyperX Cloud III Wireless");
     s.connected = r[2] != 0;
     if (s.connected) {
         if (q(0x8A, r)) s.charging = r[2] == 1;
@@ -216,6 +223,7 @@ bool HasteWireless(const HidColl& c, DeviceStatus& s) {
     // The cable reading keeps the dongle's key, so the history continues while the mouse charges.
     s = Base(wired ? kHaste2Dongle : c.pid, c.pid == 0x0AB5 ? L"HyperX Pulsefire Haste 2 Core Wireless"
                  : c.pid == 0x0DA0 ? L"HyperX Pulsefire Haste 2 Mini"
+                 : c.pid == 0x06BF ? L"HyperX Pulsefire Saga Pro"
                  : L"HyperX Pulsefire Haste 2 Wireless");
     s.kind = DeviceKind::Mouse;
     if (wired) s.via = L"USB cable";
@@ -291,7 +299,7 @@ bool Cloud3S(const HidColl& c, DeviceStatus& s) {
     };
     std::vector<BYTE> r;
     if (!q(0x02, r)) return false;
-    s = Base(c.pid, L"HyperX Cloud III S Wireless");
+    s = Base(c.pid, c.pid == 0x03C6 ? L"HyperX Cloud Stinger 3 Wireless" : L"HyperX Cloud III S Wireless");
     s.connected = r[6] == 2;
     if (!s.connected) return true;
     if (q(0x06, r) && r[6] <= 100) s.percent = r[6];
@@ -352,6 +360,91 @@ bool StingerCore(const HidColl& c, DeviceStatus& s) {
     return true;
 }
 
+// Cloud Stinger 2 Wireless (03F0:0D93): the Cloud II Wireless read-only request 06 FF BB <cmd> on the FF90:0303
+// collection (MI_03 Col03); 01 -> [4] 1 = headset linked, 02 -> [7] %, 03 -> [4] 1 charging / 2 full.
+// Bytes from github.com/esdedev/nogenuity (docs/PROTOCOL.md and the 0D93 hid.log in issue #22, where 02 answered
+// 06 FF BB 02 00 0F 12 3E = 62%). Unlike the Cloud II, the link state is asked first, so nothing goes to the
+// headset while it is off, and the charge state only once a level came back. Not verified on hardware here.
+bool QueryStinger2(const HidColl& c, DeviceStatus& s) {
+    HidDev d;
+    if (!d.Open(c)) return false;
+    auto q = [&](BYTE cmd, std::vector<BYTE>& r) {
+        return Query(d, { 0x06, 0xFF, 0xBB, cmd }, r, 1000,
+                     [cmd](const std::vector<BYTE>& r) { return r.size() >= 8 && r[0] == 0x06 && r[1] == 0xFF && r[2] == 0xBB && r[3] == cmd; });
+    };
+    std::vector<BYTE> r;
+    if (!q(0x01, r)) return false;
+    s = Base(c.pid, L"HyperX Cloud Stinger 2 Wireless");
+    s.connected = r[4] == 0x01;
+    if (!s.connected) return true;
+    if (q(0x02, r) && r[7] <= 100) s.percent = r[7];
+    if (s.percent >= 0 && q(0x03, r)) {
+        s.charging = r[4] == 0x01 || r[4] == 0x02;
+        s.full = r[4] == 0x02;
+    }
+    return true;
+}
+
+// The Stinger 2 receiver is claimed whenever it is present, so the generic HID fallback never probes its
+// collections, and it is only queried when stinger2::Gate allows it. Between rounds the last reading is
+// reported again; while backing off after a failure it is reported as asleep, which keeps the last level dimmed.
+void PollStinger2(PollContext& ctx) {
+    constexpr USHORT kVid = 0x03F0, kPid = 0x0D93;
+    struct Receiver {
+        stinger2::Gate gate;
+        DeviceStatus last;
+        bool haveLast = false;
+    };
+    static std::map<std::wstring, Receiver> receivers;  // by HID path: a replugged receiver starts over
+    static bool polled = false;
+    const bool appRunning = polled;
+    polled = true;
+
+    if (ctx.IsClaimed(kVid, kPid)) return;
+    bool present = false;
+    for (const auto& c : ctx.colls) present |= c.vid == kVid && c.pid == kPid;
+    auto colls = ctx.Find(kVid, kPid, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; });
+    for (auto it = receivers.begin(); it != receivers.end();) {
+        bool still = false;
+        for (const HidColl* c : colls) still |= c->path == it->first;
+        it = still ? std::next(it) : receivers.erase(it);
+    }
+    if (!present) return;
+    ctx.Claim(kVid, kPid);
+    if (colls.empty()) return;
+
+    const HidColl& c = *colls.front();
+    Receiver& rx = receivers[c.path];
+    const ULONGLONG now = HyperXClock();
+    rx.gate.Seen(now, appRunning);
+    auto reportLast = [&](bool stale) {
+        if (!rx.haveLast) return;
+        DeviceStatus s = rx.last;
+        if (stale && s.connected) {
+            s.asleep = true;
+            s.percent = -1;
+        }
+        ctx.Add(s, kVid, kPid);
+    };
+    if (!rx.gate.MayQuery(now)) {
+        reportLast(rx.gate.BackingOff(now));
+        return;
+    }
+    rx.gate.Begin(now);
+    DeviceStatus s;
+    bool answered = QueryStinger2(c, s);
+    if (answered && (!s.connected || s.percent >= 0)) {
+        rx.gate.Succeeded();
+        rx.last = s;
+        rx.haveLast = true;
+        ctx.Add(s, kVid, kPid);
+        return;
+    }
+    rx.gate.Failed(now);
+    if (answered) ctx.Add(s, kVid, kPid);  // linked, level missing: shown without a level
+    else reportLast(true);
+}
+
 struct Model {
     USHORT vid;
     std::vector<USHORT> pids;
@@ -362,11 +455,14 @@ struct Model {
 const Model kModels[] = {
     { 0x03F0, { 0x0FCC, 0x05B7, 0x0C9D }, [](const HidColl& c) { return c.outLen() == 62 && c.inLen() == 62; }, Cloud3 },
     // Cloud II Core Wireless: same 66 <cmd> protocol as Cloud III Wireless, 64-byte reports (HyperHeadset).
-    { 0x03F0, { 0x069F, 0x0995 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 62 && c.inLen() >= 62; }, Cloud3 },
+    // 0795: the same headset's second id (as listed by HyperHeadset and HaloBattery).
+    { 0x03F0, { 0x069F, 0x0995, 0x0795 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 62 && c.inLen() >= 62; }, Cloud3 },
     // Cloud III S: report 0C lives on the 64/64-byte collection, which Windows lists under usage page 01C0
     // (not a vendor page). The FF13 (62-byte) and FFC0 (32-byte) collections don't carry it.
-    { 0x03F0, { 0x06BE, 0x02CC }, [](const HidColl& c) { return c.outLen() == 64 && c.inLen() == 64; }, Cloud3S },
-    { 0x03F0, { 0x0696, 0x018B, 0x0D93, 0x0C8C }, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; }, Cloud2 },  // 0C8C: Cloud Flight for PS, device request #2561, untested
+    // Cloud Stinger 3 Wireless (03C6) answers the same exchange (confirmed on the headset by a user).
+    { 0x03F0, { 0x06BE, 0x02CC, 0x03C6 }, [](const HidColl& c) { return c.outLen() == 64 && c.inLen() == 64; }, Cloud3S },
+    // 0D93 (Cloud Stinger 2 Wireless) is not here: PollStinger2 rate-limits it.
+    { 0x03F0, { 0x0696, 0x018B, 0x0C8C }, [](const HidColl& c) { return c.page() == 0xFF90 && c.usage() == 0x0303; }, Cloud2 },  // 0C8C: Cloud Flight for PS, device request #2561, untested
     { 0x0951, { 0x1718 }, [](const HidColl& c) { return c.outLen() == 62; }, Cloud2Kingston },
     // Cloud Flight S (0951:16EA / 16EB) shares the Cloud II Wireless read-only protocol.
     // 0951:16EA: FF13:0001 on interface 5, 62-byte input/output; issue #348.
@@ -382,7 +478,9 @@ const Model kModels[] = {
     }, HasteOriginal },
     // Pulsefire Haste 2 Wireless dongle (0F98) and cable (0D97, listed first so the cable wins when both are
     // present), Haste 2 Core Wireless (0AB5) and Haste 2 Mini (0DA0) dongles; all read on hardware.
-    { 0x03F0, { 0x0AB5, kHaste2Cable, kHaste2Dongle, 0x0DA0 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
+    // Pulsefire Saga Pro (06BF): the same NGENUITY "universal" 50 02 read (ngenuity-linux-cli's device table;
+    // tested on hardware by a user).
+    { 0x03F0, { 0x0AB5, kHaste2Cable, kHaste2Dongle, 0x0DA0, 0x06BF }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 2 && c.inLen() >= 8; }, HasteWireless },
     // Pulsefire Dart dongle (Kingston): vendor collection FF00:0001 on MI_02, 65-byte reports on Windows.
     { 0x0951, { 0x16E1 }, [](const HidColl& c) {
         return c.page() == 0xFF00 && c.outLen() >= 2 && c.inLen() >= 6;
@@ -391,13 +489,15 @@ const Model kModels[] = {
     { 0x03F0, { 0x0E90 }, [](const HidColl& c) { return c.page() >= 0xFF00 && c.outLen() >= 3; }, CloudFlight },  // Cloud Flight (HP)
     // Cloud Stinger Core Wireless: PlayStation receivers (HP 0A93, Kingston 1713), the HP DTS receiver (0A8E), the
     // original Kingston receiver, and the Cloud Core Wireless DTS receiver (Kingston 173F)
-    { 0x03F0, { 0x0A93, 0x0A8E }, [](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == 0x0001 && c.featLen() >= 32; }, StingerCore },
+    // 0B93: another PlayStation receiver of the same headset, untested.
+    { 0x03F0, { 0x0A93, 0x0A8E, 0x0B93 }, [](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == 0x0001 && c.featLen() >= 32; }, StingerCore },
     { 0x0951, { 0x170B, 0x1713, 0x173F }, [](const HidColl& c) { return c.page() == 0xFF00 && c.usage() == 0x0001 && c.featLen() >= 32; }, StingerCore },
 };
 
 }  // namespace
 
 void PollHyperX(PollContext& ctx) {
+    PollStinger2(ctx);
     for (const auto& m : kModels) {
         for (USHORT pid : m.pids) {
             if (ctx.IsClaimed(m.vid, pid)) continue;

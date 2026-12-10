@@ -50,6 +50,7 @@ std::vector<DeviceStatus> PollAllDevices() {
                         ctx.colls.end());
     PollSinowealthReceiver(ctx);
     PollGlorious(ctx);
+    PollGloriousModelI2(ctx);  // Model I 2 Wireless: passive frames on 093A:821D, no query
     PollAula(ctx);       // before Kysona (shares the 3554 vendor id) and SONiX (shares 05AC:024F)
     PollAulaMouse(ctx);
     PollAulaHeadset(ctx);
@@ -67,8 +68,10 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollPulsar(ctx);     // before Kysona, which also scans the 3710 vendor id
     PollAtkBitmouse(ctx);  // before Kysona, which would probe the NK dongle with the wrong protocol
     PollChimera(ctx);      // Chimera V2 mouse (3554:F512), before Kysona which shares the 3554 vendor id
+    PollHub5565Headsets(ctx);  // ATK N9 V2 headsets (373B), before Kysona, which would send them mouse frames
     PollKysona(ctx);
     PollKeychron(ctx);
+    PollIChipKeyboard(ctx);
     PollCherry(ctx);
     PollNuphy(ctx);
     PollWobkey(ctx);
@@ -88,8 +91,15 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollRawm(ctx);
     PollAkko(ctx);
     PollRongyuan(ctx);
+    PollVgnTurbo(ctx);   // VGN Dragonfly Turbo (391D kc2), before the VGN client
     PollVgnClient(ctx);  // VGN: after the drivers that already claim VGN ids (320F ATK keyboards, 3554 Kysona/AULA, 3151 Rongyuan)
+    PollAulaF99Max(ctx);  // before SONiX: the F99 MAX shares 05AC:024F but answers a different query
     PollSonix(ctx);
+    PollSonixFefc(ctx);
+    PollAjazzAj200p(ctx);
+    PollHecateG5(ctx);
+    PollFnatic(ctx);
+    PollEweadnX23(ctx);
     PollViaDongle(ctx);
     PollSemico(ctx);
     PollAjazzAk992(ctx);
@@ -121,15 +131,20 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollDexp(ctx);  // exact 32C2:0027 match
     PollSolakaka(ctx);  // exact ELAN 04F3:026E / 026F match
     PollRazerHeadsets(ctx);  // before the generic Razer driver, which shares the vendor id
+    PollRazerKrakenV3Pro(ctx);  // likewise
     PollBarracudaPro(ctx);   // before the generic Razer driver as well
     PollHyperX(ctx);
     PollLogitechG435(ctx);  // before the HID++ driver, which shares the vendor id
+    PollLogitechG435Acb(ctx);  // likewise
     PollLogitechG435Jieli(ctx);
     PollLogitechG735(ctx);  // likewise
+    PollLogitechCenturion(ctx);  // likewise
+    PollLogitechG321(ctx);  // likewise
     PollAstro(ctx);
     PollLogitech(ctx);
     PollRazer(ctx);
     PollSteelSeriesElite(ctx);
+    PollSteelSeriesOmni(ctx);
     PollSteelSeries(ctx);
     PollAudeze(ctx);
     PollEndorfy(ctx);
@@ -150,11 +165,14 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollGameSirBle(ctx);  // Cyclone Pro: battery over BLE; claims its dongle before the XInput fallback
     Poll8BitDo(ctx);
     PollBeitong(ctx);  // before the XInput fallback, which only sees the receiver as wired
+    PollMojhon(ctx);   // likewise
+    PollSonyPulse3d(ctx);
     PollAirPods(ctx);  // before the Bluetooth fallback, which has no level for AirPods
     PollPhoneLink(ctx);
     PollGalaxyBuds(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
     PollNothingEar(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
     PollSonyHeadphones(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
+    PollMotoBuds(ctx);    // likewise
     PollMarshall(ctx);    // EMBERTON II: Windows has no level for it; before the Bluetooth fallback as well
     PollSoundcore(ctx);   // before the Bluetooth fallback: works even with Hands-Free AG disabled
     PollMoondrop(ctx);
@@ -163,13 +181,16 @@ std::vector<DeviceStatus> PollAllDevices() {
     PollMaono(ctx);  // MAONO PD200W receiver (352F:040E), experimental battery query
     PollPressPlayIcarus(ctx);
     PollMl903Nearlink(ctx);
+    PollHidBatteryClass(ctx);
     PollHeadsetControl(ctx);
     PollJblSpeaker(ctx);  // before the Bluetooth fallback, which skips devices already listed by name
     PollBluetooth(ctx);   // before the generic HID check: Windows' own level wins for the same device
     PollGenericHid(ctx);
+    PollAutoDetect(ctx);  // after every vendor driver and the standard battery check: shared protocol families
     PollArmorX(ctx);  // claims 045E:0B12 so the Xbox fallback skips the dongle's fake "Full" (PR #145)
     PollXInput(ctx);
     PollUnsupported(ctx);  // menu only: "No battery info"
+    TagBluetoothControllers(ctx);  // for "Disconnect idle Bluetooth controllers"
     return DedupeByKey(std::move(ctx.out));
 }
 
