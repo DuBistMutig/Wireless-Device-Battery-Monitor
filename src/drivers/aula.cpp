@@ -22,6 +22,14 @@
 // Receivers named "2.4G Wireless Receiver" / "MCHOSE 2.4G Wireless" are first asked for their
 // six-byte model code (command 0x05, read-only), as MCHOSE's M HUB does, to tell an MCHOSE model
 // apart; MCHOSE models then get M HUB's exact battery frame (13 4A 01 ...).
+// 41E4:2004 (MCHOSE G98 V2) is the same BY protocol on the same FF02:0002 20/20 collection, and its
+// model code 0A 00 00 00 00 18 is already in kModels. Its 0x4A reply carries the level in byte 5 and
+// 0x10 in byte 6 while the cable is in, but the level itself is a placeholder while charging: it
+// reads 70 on battery, drops to a fixed 50 (0x32) with every other payload byte zero the moment the
+// cable goes in, stays there for the whole charge and returns to the real level (72) on unplug. The
+// level is therefore left unset while charging, as on the SC580, so the tray keeps the last real
+// level with the charging mark. Measured on a G98 V2 by its owner (2026-12-10); the receiver pushes
+// a 0x0A status frame on plug-in and unplug, which Exchange already ignores.
 // AULA protocol from github.com/PyFlat/Device-Battery-Info (PR 6), github.com/deepan-alve/womier-l65-linux
 // (windows/l65w.ps1) and github.com/ushineko/sanshoku issue 36.
 // MCHOSE receiver ids, model codes and frames from the official M HUB web driver
@@ -78,7 +86,7 @@ namespace {
 struct Receiver {
     USHORT vid, pid;
 };
-const Receiver kReceivers[] = { { 0x3554, 0xFA09 }, { 0x3554, 0xFB40 }, { 0x41E4, 0x2001 }, { 0x05AC, 0x024F } };
+const Receiver kReceivers[] = { { 0x3554, 0xFA09 }, { 0x3554, 0xFB40 }, { 0x41E4, 0x2001 }, { 0x41E4, 0x2004 }, { 0x05AC, 0x024F } };
 
 // 05AC:024F is shared with the SONiX dongles (sonix.cpp), so only the MCHOSE layout is accepted there.
 bool IsAppleId(USHORT vid, USHORT pid) { return vid == 0x05AC && pid == 0x024F; }
@@ -517,8 +525,11 @@ void PollAula(PollContext& ctx) {
                 s.name = mchose ? L"MCHOSE wireless keyboard" : L"AULA wireless keyboard";
             s.kind = DeviceKind::Keyboard;
             s.via = L"2.4 GHz receiver";
-            s.percent = level;
             s.charging = (r[6] >> 4) == 1;  // high nibble: AULA's 0x10 cable flag, M HUB's chargeStatus
+            // The G98 V2's receiver answers a fixed 50 while the cable is in (70 -> 50 on plug-in, 50
+            // for the whole charge, 72 on unplug, every other payload byte zero), so the level is
+            // unknown there: the tray shows the last real level with the charging mark, as on the SC580.
+            if (!(s.charging && vid == 0x41E4 && pid == 0x2004)) s.percent = level;
             // An idle keyboard sometimes misses the 4 s deadline (4 of 15 polls on an F75 that was awake);
             // keep the last value instead of dropping the keyboard until the next poll.
             s.graceSec = 1800;
