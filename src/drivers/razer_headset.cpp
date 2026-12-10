@@ -542,7 +542,17 @@ void PollRazerHeadsets(PollContext& ctx) {
         Sleep(250);
         d.Flush();
         std::vector<BYTE> r;
-        if (!Get(d, 0x21, r) || r[13] > 100) continue;
+        // 0xFF means the dongle is present and the headset is off or the radio is not up yet.
+        if (!Get(d, 0x21, r) || r.size() < 15 || r[13] > 100) {
+            DeviceStatus off;
+            off.key = L"blackshark:" + Hex4(pid);
+            off.name = Name(pid);
+            off.kind = DeviceKind::Headset;
+            off.via = Cable(pid) ? L"USB cable" : L"2.4 GHz receiver";
+            off.connected = false;
+            ctx.Add(off, 0x1532, pid);
+            continue;
+        }
         std::vector<BYTE> cableState;
         const bool cableCharging = Get(d, 0x2A, cableState) && cableState[13] == 1;
         DeviceStatus s;

@@ -382,7 +382,7 @@ void PollBluetooth(PollContext& ctx) {
     for (auto& [cid, f] : battery) {
         if (reported.count(cid)) continue;
         auto mc = containerConn.find(cid);
-        if (mc != containerConn.end() ? !mc->second : !f.connected) continue;
+        bool online = mc != containerConn.end() ? mc->second : f.connected;
         DeviceStatus s;
         s.key = L"bt:" + cid;
         auto it = containerName.find(cid);
@@ -393,7 +393,9 @@ void PollBluetooth(PollContext& ctx) {
         // Preserve the name fallback for devices already reported by non-Bluetooth drivers.
         if (IsDuplicateBluetoothDevice(s, ctx.out)) continue;
         s.via = L"Bluetooth";
-        s.percent = f.pct;
+        s.connected = online;
+        // Keep a real offline reading. 0 while offline is "no level", not an empty battery.
+        s.percent = online || f.pct > 0 ? f.pct : -1;
         auto cod = containerCod.find(cid);
         s.kind = cod != containerCod.end() ? KindFromClassOfDevice(cod->second) : DeviceKind::Other;
         if (s.kind == DeviceKind::Other) {
