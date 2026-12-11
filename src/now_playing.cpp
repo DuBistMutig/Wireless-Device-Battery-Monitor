@@ -19,6 +19,7 @@ namespace {
 
 constexpr UINT WM_MEDIA = WM_APP + 1;  // from media_session: the snapshot changed
 constexpr UINT WM_APPVOL = WM_APP + 2;  // from app_volume: an app's volume or the list of apps changed
+constexpr UINT WM_REPLACE = WM_APP + 3;  // after a drop: re-create and place the strips (not from inside a strip's own messages)
 constexpr UINT_PTR kTimer = 1;         // follows the taskbars, monitors and Explorer restarts, every second
 constexpr ULONGLONG kNoteMs = 5000;    // how long "Nothing playing" shows after the strip is turned on
 const wchar_t* kClass = L"WirelessBatteryNowPlaying";
@@ -27,8 +28,9 @@ constexpr COLORREF kNoAccent = 0xFE000000;  // no accent colour on the taskbar (
 
 // ---- settings ("Now Playing position") -------------------------------------------------------------------------
 
-// Where the strip goes. The taskbar spots are strip_place::Spot in the same order.
-enum Mode { kNextToLevels, kFarLeft, kAfterApps, kCentre, kFloat, kModes };
+// Where the strip goes. The taskbar spots are strip_place::Spot in the same order. kDragged: where it was dropped
+// on a taskbar with the mouse (NowPlayingAlong), the nearest spot there that fits.
+enum Mode { kNextToLevels, kFarLeft, kAfterApps, kCentre, kFloat, kDragged, kModes };
 
 struct Settings {
     bool loaded = false;
@@ -36,7 +38,8 @@ struct Settings {
     std::wstring monitor = L"main";    // NowPlayingMonitor: "main", "all" or one other monitor's id (widget::OtherMonitors)
     std::wstring floatMonitor;         // NowPlayingFloat: monitor id, then where in its work area (strip_place::FloatRect)
     int fx = 10000, fy = 10000;        // bottom-right corner until moved
-    bool locked = false;               // NowPlayingLocked: the floating strip can't be dragged
+    bool locked = false;               // NowPlayingLocked: the strip can't be dragged
+    int along = -1;                    // NowPlayingAlong: kDragged's spot (strip_place::AlongFraction), -1 = none
 } g_set;
 
 std::wstring ReadString(const wchar_t* name) {
@@ -64,6 +67,8 @@ void LoadSettings() {
     std::wstring m = ReadString(L"NowPlayingMonitor");
     if (!m.empty()) g_set.monitor = m;
     g_set.locked = ReadDword(L"NowPlayingLocked", 0) != 0;
+    g_set.along = std::min(ReadDword(L"NowPlayingAlong", -1), 10000);
+    if (g_set.mode == kDragged && g_set.along < 0) g_set.mode = kNextToLevels;
     // "fx,fy,monitor id" (the id has no commas in it, but take the rest of the line anyway)
     std::wstring f = ReadString(L"NowPlayingFloat");
     size_t a = f.find(L','), b = a == std::wstring::npos ? a : f.find(L',', a + 1);
@@ -319,9 +324,12 @@ struct Strip {
 };
 std::vector<Strip> g_strips;
 
-// Dragging the floating strip.
+// Dragging a strip. The floating one moves itself; a taskbar strip is a child of its taskbar and can't leave it,
+// so a floating copy (g_ghost) follows the mouse instead and the strip stays put until the drop.
 bool g_armed, g_dragging;
 POINT g_downAt, g_grab;  // screen point pressed; cursor offset into the window
+double g_grabFrac;       // where along the strip it was grabbed (0..1)
+Strip g_ghost;           // the copy, while a taskbar strip is dragged
 
 Strip* Find(HWND w) {
     for (auto& s : g_strips)
@@ -372,6 +380,7 @@ COLORREF CurrentAccent() {
 
 // The tooltip over the speaker button with the level: made with the strip, follows the button and the level.
 void UpdateTip(Strip& s) {
+    if (&s == &g_ghost) return;
     const bool on = s.layout.on[kVolume];
     if (!s.tip && !on) return;
     if (!s.tip) {
@@ -569,8 +578,11 @@ void Update(Strip& s, bool repaint) {
     const int dpi = WindowDpi(s.bar);
     Layout L = MakeLayout(t.vertical ? Shape::Column : Shape::Row, dpi, t.vertical ? client.right : client.bottom, message);
     strip_place::Rect r;
-    const int length = t.vertical ? L.h : L.w, thickness = t.vertical ? L.w : L.h;
-    if (!strip_place::Place(t, (strip_place::Spot)std::min(g_set.mode, (int)kCentre), length, thickness, MulDiv(4, dpi, 96), r)) {
+    const int length = t.vertical ? L.h : L.w, thickness = t.vertical ? L.w : L.h, gap = MulDiv(4, dpi, 96);
+    const bool placed = g_set.mode == kDragged && g_set.along >= 0
+                            ? strip_place::PlaceNear(t, strip_place::AlongCentre(t, g_set.along), length, thickness, gap, r)
+                            : strip_place::Place(t, (strip_place::Spot)std::min(g_set.mode, (int)kCentre), length, thickness, gap, r);
+    if (!placed) {
         Hide(s);  // no room at the chosen spot: never cover a task button or another widget
         return;
     }
@@ -635,12 +647,15 @@ void UpdateAll(bool repaint) {
     for (auto& s : g_strips) Update(s, repaint);
 }
 
+void DestroyGhost();
+
 void DestroyAll() {
     std::vector<Strip> strips;
     strips.swap(g_strips);
     for (auto& s : strips) DestroyStrip(s);
     widget::MeasureTaskbars({});
     g_armed = g_dragging = false;
+    DestroyGhost();
 }
 
 // ---- input -------------------------------------------------------------------------------------------------------
@@ -668,10 +683,51 @@ void Click(const Strip& s, int part) {
     else if (part == kPlay) media_session::Send(media_session::Command::PlayPause);
 }
 
-bool CanDrag(const Strip& s) { return !s.bar && !g_set.locked; }
+bool CanDrag(const Strip&) { return !g_set.locked; }
+
+// The taskbar under `pt` that can show the strip: the main one or another monitor's; null over the desktop.
+HWND TaskbarAt(POINT pt) {
+    std::vector<HWND> bars = widget::OtherTaskbars();
+    bars.insert(bars.begin(), FindWindowW(L"Shell_TrayWnd", nullptr));
+    for (HWND b : bars) {
+        RECT r{};
+        if (b && IsWindowVisible(b) && GetWindowRect(b, &r) && PtInRect(&r, pt)) return b;
+    }
+    return nullptr;
+}
+
+void DestroyGhost() {
+    DestroyStrip(g_ghost);
+    g_ghost = Strip{};
+}
+
+// The floating copy under the mouse, at the DPI of the monitor it is on, held where the strip was grabbed.
+void MoveGhost(POINT c) {
+    if (!g_ghost.wnd) return;
+    const int dpi = MonitorDpi(MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST));
+    if (!g_ghost.painted || g_ghost.layout.dpi != dpi) Paint(g_ghost, MakeLayout(Shape::Float, dpi, 0, !g_snap.active));
+    if (!g_ghost.painted) return;
+    int x = c.x - (int)std::lround(g_grabFrac * g_ghost.layout.w), y = c.y - g_ghost.layout.h / 2;
+    SetWindowPos(g_ghost.wnd, HWND_TOPMOST, x, y, g_ghost.layout.w, g_ghost.layout.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void BeginDrag(Strip& s) {
+    g_dragging = true;
+    const bool column = s.layout.shape == Shape::Column;
+    const int len = column ? s.layout.h : s.layout.w;
+    g_grabFrac = len > 0 ? std::clamp((double)(column ? g_grab.y : g_grab.x) / len, 0.0, 1.0) : 0.5;
+    if (!s.bar) return;
+    DestroyGhost();
+    g_ghost.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kClass, L"", WS_POPUP,
+                                  0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
+    POINT c;
+    GetCursorPos(&c);
+    MoveGhost(c);
+}
 
 // Moves the floating strip with the mouse, kept inside the work area of the monitor under the cursor.
 void DragTo(Strip& s, POINT cursor) {
+    if (s.bar) { MoveGhost(cursor); return; }
     RECT r{};
     GetWindowRect(s.wnd, &r);
     int w = r.right - r.left, h = r.bottom - r.top;
@@ -682,12 +738,69 @@ void DragTo(Strip& s, POINT cursor) {
     s.placed = RECT{ x, y, x + w, y + h };
 }
 
-void EndDrag(Strip& s) {
+// Puts the strip on taskbar `bar` where it was let go at `c` (kDragged). Dropped on another taskbar than its own, it
+// moves to that monitor.
+void DropOnTaskbar(const Strip& s, HWND bar, POINT c) {
+    RECT br{};
+    GetWindowRect(bar, &br);
+    strip_place::Taskbar t;
+    t.bar = { br.left, br.top, br.right, br.bottom };
+    t.vertical = br.bottom - br.top > br.right - br.left;
+    // The grabbed point stays under the mouse; moved between a horizontal and a vertical shape, it centres on it.
+    const bool fromColumn = s.layout.shape == Shape::Column;
+    const int len = fromColumn ? s.layout.h : s.layout.w, along = t.vertical ? c.y : c.x;
+    int centre = t.vertical == fromColumn ? along + (int)std::lround((0.5 - g_grabFrac) * len) : along;
+    // Save the spot it snaps to (beside the battery strip when dropped on it), not the raw drop point: it then stays
+    // there, instead of jumping onto the drop point whenever the battery strip moves or changes size.
+    strip_place::Taskbar bars;
+    RECT client{};
+    if (widget::ReadTaskbar(bar, bars) && GetClientRect(bar, &client)) {
+        const int dpi = WindowDpi(bar);
+        Layout L = MakeLayout(t.vertical ? Shape::Column : Shape::Row, dpi, t.vertical ? client.right : client.bottom, !g_snap.active);
+        int snapped = 0;
+        if (strip_place::DropCentre(bars, {}, 0, centre, t.vertical ? L.h : L.w, t.vertical ? L.w : L.h, MulDiv(4, dpi, 96), snapped))
+            centre = snapped;
+    }
+    g_set.along = strip_place::AlongFraction(t, centre);
+    WriteDword(L"NowPlayingAlong", g_set.along);
+    g_set.mode = kDragged;
+    WriteDword(L"NowPlayingSpot", g_set.mode);
+    if (bar != s.bar) {
+        g_set.monitor = bar == FindWindowW(L"Shell_TrayWnd", nullptr) ? L"main" : widget::TaskbarMonitorId(bar);
+        WriteString(L"NowPlayingMonitor", g_set.monitor);
+    }
+}
+
+// Ends a drag. `commit`: the button was let go; otherwise the capture was taken away (the floating strip keeps
+// where it got to, a taskbar strip stays put). Over a taskbar the strip goes into it; a taskbar strip let go over
+// the desktop floats there. Strips that change are re-created from the sink window, not inside their own messages.
+void EndDrag(Strip& s, bool commit) {
     bool moved = g_dragging;
     g_armed = g_dragging = false;
-    if (moved) {
+    if (!moved) return;
+    POINT c{};
+    HWND bar = commit && GetCursorPos(&c) ? TaskbarAt(c) : nullptr;
+    if (bar) {
+        DropOnTaskbar(s, bar, c);
+        DestroyGhost();
+        PostMessageW(g_sink, WM_REPLACE, 0, 0);
+    } else if (!s.bar) {
         SaveFloatPosition(s);
         Update(s, false);  // settles at the saved spot, at the new monitor's DPI
+    } else if (commit && g_ghost.wnd && g_ghost.painted) {
+        RECT r{};
+        GetWindowRect(g_ghost.wnd, &r);
+        HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+        strip_place::FloatFractions(WorkArea(mon), r.right - r.left, r.bottom - r.top, FloatMargin(g_ghost.layout.dpi), r.left, r.top,
+                                    g_set.fx, g_set.fy);
+        g_set.floatMonitor = widget::MonitorIdOf(mon);
+        SaveFloat();
+        g_set.mode = kFloat;
+        WriteDword(L"NowPlayingSpot", g_set.mode);
+        DestroyGhost();
+        PostMessageW(g_sink, WM_REPLACE, 0, 0);
+    } else {
+        DestroyGhost();
     }
 }
 
@@ -712,7 +825,7 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 POINT c;
                 GetCursorPos(&c);
                 if (!g_dragging && (abs(c.x - g_downAt.x) > GetSystemMetrics(SM_CXDRAG) || abs(c.y - g_downAt.y) > GetSystemMetrics(SM_CYDRAG)))
-                    g_dragging = true;
+                    BeginDrag(*s);
                 if (g_dragging) DragTo(*s, c);
                 return 0;
             }
@@ -755,7 +868,7 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             POINT p{ (short)LOWORD(lp), (short)HIWORD(lp) };
             int b = s->pressed;  // read first: ReleaseCapture sends WM_CAPTURECHANGED, which clears it
             bool drag = g_armed;
-            if (drag) EndDrag(*s);
+            if (drag) EndDrag(*s, true);
             ReleaseCapture();
             s = Find(h);
             if (!s) return 0;
@@ -768,7 +881,7 @@ LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_CAPTURECHANGED:
             s->pressed = kNone;
-            if (g_armed) EndDrag(*s);  // capture taken away mid-drag: keep where it got to
+            if (g_armed) EndDrag(*s, false);  // capture taken away mid-drag
             return 0;
         case WM_DPICHANGED:  // the floating strip reached a monitor with another scale: redraw at its DPI
             if (!s->bar) {
@@ -811,6 +924,10 @@ LRESULT CALLBACK SinkProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         bool muted = g_volMuted;
         MatchVolume();
         if (key != g_volKey || pct != g_volPct || muted != g_volMuted) UpdateAll(true);
+        return 0;
+    }
+    if (msg == WM_REPLACE) {
+        UpdateAll(true);
         return 0;
     }
     if (msg == WM_TIMER && wp == kTimer) {
@@ -895,9 +1012,10 @@ void AddMenu(HMENU parent, UINT firstId) {
     HMENU sub = CreatePopupMenu();
     const UINT on = g_enabled ? 0 : MF_GRAYED;
     const wchar_t* modes[kModes] = { L"Next to the battery levels", L"At the left end of the taskbar", L"Next to the taskbar apps",
-                                     L"Centred in the free space", L"Float on the desktop" };
+                                     L"Centred in the free space", L"Float on the desktop", L"Where you dragged it" };
     for (int i = 0; i < kModes; i++) {
         if (i == kFloat) AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+        if (i == kDragged && g_set.along < 0) continue;  // offered once it has been dragged onto a taskbar
         AppendMenuW(sub, MF_STRING | on, firstId + kCmdMode + i, T(modes[i]));
     }
     CheckMenuRadioItem(sub, firstId + kCmdMode, firstId + kCmdMode + kModes - 1, firstId + kCmdMode + g_set.mode, MF_BYCOMMAND);
@@ -926,10 +1044,10 @@ void AddMenu(HMENU parent, UINT firstId) {
         CheckMenuRadioItem(sub, firstId + kCmdMain, firstId + kCmdMonitor + 31, firstId + checked, MF_BYCOMMAND);
     }
 
-    const UINT floatOn = g_enabled && g_set.mode == kFloat ? 0 : MF_GRAYED;
+    const UINT movedOn = g_enabled && (g_set.mode == kFloat || g_set.mode == kDragged) ? 0 : MF_GRAYED;
     AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(sub, MF_STRING | floatOn | (g_set.locked ? MF_CHECKED : 0), firstId + kCmdLock, T(L"Lock position"));
-    AppendMenuW(sub, MF_STRING | floatOn, firstId + kCmdReset, T(L"Reset position"));
+    AppendMenuW(sub, MF_STRING | on | (g_set.locked ? MF_CHECKED : 0), firstId + kCmdLock, T(L"Lock position"));
+    AppendMenuW(sub, MF_STRING | movedOn, firstId + kCmdReset, T(L"Reset position"));
     AppendMenuW(parent, MF_POPUP | on, (UINT_PTR)sub, T(L"Now Playing position"));
 }
 
@@ -938,6 +1056,7 @@ bool Command(UINT cmd) {
     LoadSettings();
     const UINT c = cmd - g_menuFirst;
     if (c >= kCmdMode && c < kCmdMode + kModes) {
+        if (c - kCmdMode == kDragged && g_set.along < 0) return true;
         g_set.mode = (int)(c - kCmdMode);
         WriteDword(L"NowPlayingSpot", g_set.mode);
     } else if (c == kCmdMain || c == kCmdAll) {
@@ -949,10 +1068,15 @@ bool Command(UINT cmd) {
     } else if (c == kCmdLock) {
         g_set.locked = !g_set.locked;
         WriteDword(L"NowPlayingLocked", g_set.locked);
-    } else if (c == kCmdReset) {  // back to the bottom-right corner of the main monitor
-        g_set.fx = g_set.fy = 10000;
-        g_set.floatMonitor.clear();
-        SaveFloat();
+    } else if (c == kCmdReset) {  // floating: back to the bottom-right corner of the main monitor; dragged: next to the levels
+        if (g_set.mode == kDragged) {
+            g_set.mode = kNextToLevels;
+            WriteDword(L"NowPlayingSpot", g_set.mode);
+        } else {
+            g_set.fx = g_set.fy = 10000;
+            g_set.floatMonitor.clear();
+            SaveFloat();
+        }
     }
     Apply();
     return true;

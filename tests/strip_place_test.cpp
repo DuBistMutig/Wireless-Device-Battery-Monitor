@@ -138,6 +138,49 @@ int main() {
         CHECK(f.left == 1920 + 12 + (1920 - 24 - 400) / 2 && f.top == -188);
         CHECK(Same(FloatRect({ 0, 0, 300, 40 }, 400, 60, 12, 0, 0), { 0, 0, 400, 60 }));  // too small: no negative offset
     }
+    // Dropped where the user let go: the nearest free spot (PlaceNear), never over the tray, apps or widgets.
+    {
+        Taskbar t = Horizontal();
+        CHECK(PlaceNear(t, 500, 200, 48, 4, r) && Same(r, { 400, 1040, 600, 1088 }));      // free space: centred on the point
+        CHECK(PlaceNear(t, 950, 200, 48, 4, r) && Same(r, { 596, 1040, 796, 1088 }));      // on the apps: nearest gap (left)
+        CHECK(PlaceNear(t, 1080, 200, 48, 4, r) && Same(r, { 1104, 1040, 1304, 1088 }));   // nearer their right end
+        CHECK(PlaceNear(t, 1800, 200, 48, 4, r) && Same(r, { 1396, 1040, 1596, 1088 }));   // on the tray: packed before the battery strip
+        CHECK(PlaceNear(t, 0, 200, 48, 4, r) && Same(r, { 154, 1040, 354, 1088 }));        // on the Widgets button
+        CHECK(!PlaceNear(t, 500, 900, 48, 4, r));                                          // fits nowhere
+        Taskbar m = Rtl();
+        CHECK(PlaceNear(m, 1920 - 500, 200, 48, 4, r) && Same(r, { 1320, 1040, 1520, 1088 }));  // right-to-left: same screen point
+        CHECK(PlaceNear(m, 100, 200, 48, 4, r) && !Overlap(r, m.tray));
+        Taskbar v;
+        v.bar = { 0, 0, 64, 1080 };
+        v.vertical = true;
+        v.hasTray = true;
+        v.tray = { 0, 900, 64, 1080 };
+        CHECK(PlaceNear(v, 950, 120, 64, 4, r) && Same(r, { 0, 776, 64, 896 }));
+        CHECK(AlongFraction(t, 960) == 5000 && AlongCentre(t, 5000) == 960 && AlongFraction(t, -50) == 0 && AlongCentre(v, 10000) == 1080);
+    }
+    // A strip dropped on the other one (battery strip on Now Playing): it snaps beside it, and placed again later
+    // without it (the battery strip ignores Now Playing) from the saved fraction, it still leaves Now Playing its gap.
+    {
+        Taskbar t = Horizontal();
+        t.others.erase(t.others.begin());  // no battery strip: it is the one being dropped
+        const Rect np{ 400, 1040, 700, 1088 };
+        const int npGap = 4;
+        for (int drop : { 420, 550, 560, 690, 380, 720 }) {
+            int c = 0;
+            CHECK(DropCentre(t, { np }, npGap + 3, drop, 101, 48, 2, c));
+            Rect r;
+            CHECK(PlaceNear(t, AlongCentre(t, AlongFraction(t, c)), 101, 48, 2, r));
+            CHECK(r.right + npGap <= np.left || r.left >= np.right + npGap);
+            // Now Playing, placed around it, keeps its own spot: nothing moves after the drop.
+            Taskbar withBattery = t;
+            withBattery.others.push_back(r);
+            Rect again;
+            CHECK(PlaceNear(withBattery, (np.left + np.right) / 2, 300, 48, npGap, again) && Same(again, np));
+        }
+        int c = 0;
+        CHECK(DropCentre(t, {}, 0, 950, 200, 48, 4, c) && c == 696);  // on the apps: the nearest free spot's centre
+        CHECK(!DropCentre(t, { { 154, 1040, 796, 1088 } }, 0, 500, 200, 48, 4, c) || c > 1100);
+    }
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

@@ -8,6 +8,7 @@
 // apps, the battery strip and other widgets) are blocked; the strip goes into a free gap between them, keeping
 // `gap` pixels from its neighbours, or nowhere when the chosen spot has no room.
 #include <algorithm>
+#include <cstdlib>
 #include <vector>
 
 namespace strip_place {
@@ -119,6 +120,86 @@ inline bool Place(const Taskbar& t, Spot spot, int length, int thickness, int ga
         int x = t.rtl ? -(lo + length) : lo;  // back from mirrored coordinates
         out = { x, t.bar.top + across, x + length, t.bar.top + across + thickness };
     }
+    return true;
+}
+
+// Where a strip was dragged to on a taskbar, as a fraction (0..10000) of the bar's length at which its centre sits,
+// in screen direction (left to right, top to bottom), so it keeps its place when the bar changes size or the strip
+// moves to another monitor's taskbar.
+inline int AlongFraction(const Taskbar& t, int centre) {
+    const int lo = t.vertical ? t.bar.top : t.bar.left, hi = t.vertical ? t.bar.bottom : t.bar.right;
+    if (hi <= lo) return 5000;
+    return (int)std::clamp((long long)(centre - lo) * 10000 / (hi - lo), 0LL, 10000LL);
+}
+inline int AlongCentre(const Taskbar& t, int fraction) {
+    const int lo = t.vertical ? t.bar.top : t.bar.left, hi = t.vertical ? t.bar.bottom : t.bar.right;
+    return lo + (int)((long long)(hi - lo) * std::clamp(fraction, 0, 10000) / 10000);
+}
+
+// Places a strip as close as it fits to `centre` (screen x on a horizontal bar, y on a vertical one): in the free
+// gap nearest to that point, never over the notification area, the taskbar apps or another widget. False when no
+// gap anywhere on the bar has room.
+inline bool PlaceNear(const Taskbar& t, int centre, int length, int thickness, int gap, Rect& out) {
+    using detail::Span;
+    const int barThick = t.vertical ? t.bar.right - t.bar.left : t.bar.bottom - t.bar.top;
+    if (length <= 0 || thickness <= 0 || thickness > barThick) return false;
+    const Span bar = detail::Along(t, t.bar);
+    const int c = t.rtl && !t.vertical ? -centre : centre;  // into the mirrored coordinates Along() uses
+
+    std::vector<Span> blocked;
+    auto block = [&](const Rect& r) {
+        bool across = t.vertical ? r.right > t.bar.left && r.left < t.bar.right : r.bottom > t.bar.top && r.top < t.bar.bottom;
+        Span s = detail::Along(t, r);
+        if (across && s.hi > s.lo) blocked.push_back({ std::max(s.lo, bar.lo), std::min(s.hi, bar.hi) });
+    };
+    if (t.hasTray) blocked.push_back({ std::min(bar.hi, detail::Along(t, t.tray).lo), bar.hi });
+    if (t.hasApps) block(t.apps);
+    for (const Rect& r : t.others) block(r);
+    std::sort(blocked.begin(), blocked.end(), [](const Span& a, const Span& b) { return a.lo < b.lo; });
+
+    bool found = false;
+    int best = 0;
+    long long bestDist = 0;
+    auto consider = [&](int glo, int ghi) {
+        if (ghi - glo < length + 2 * gap) return;
+        int lo = std::clamp(c - length / 2, glo + gap, ghi - gap - length);
+        long long d = std::llabs((long long)lo + length / 2 - c);
+        if (!found || d < bestDist) best = lo, bestDist = d, found = true;
+    };
+    int at = bar.lo;
+    for (const Span& b : blocked) {
+        if (b.hi <= b.lo) continue;
+        if (b.lo > at) consider(at, b.lo);
+        at = std::max(at, b.hi);
+    }
+    if (at < bar.hi) consider(at, bar.hi);
+    if (!found) return false;
+
+    const int across = (barThick - thickness) / 2;
+    if (t.vertical) {
+        out = { t.bar.left + across, best, t.bar.left + across + thickness, best + length };
+    } else {
+        int x = t.rtl ? -(best + length) : best;
+        out = { x, t.bar.top + across, x + length, t.bar.top + across + thickness };
+    }
+    return true;
+}
+
+// The centre to save for a strip dropped at `centre` on `t`: where PlaceNear() puts it with `keepClear` (another strip
+// that is placed around this one and must not be pushed away, e.g. Now Playing beside the battery strip) blocked too,
+// each widened by `margin` along the bar: that strip's own gap plus slack for the rounding of the saved fraction. The
+// strip is later placed without `keepClear`, so a spot clear of it now keeps both where they are (no strip has to
+// move, nothing bounces). False when nothing fits; `t` is copied, not changed.
+inline bool DropCentre(Taskbar t, const std::vector<Rect>& keepClear, int margin, int centre, int length, int thickness, int gap,
+                       int& out) {
+    for (Rect r : keepClear) {
+        if (t.vertical) r.top -= margin, r.bottom += margin;
+        else r.left -= margin, r.right += margin;
+        t.others.push_back(r);
+    }
+    Rect r;
+    if (!PlaceNear(t, centre, length, thickness, gap, r)) return false;
+    out = t.vertical ? (r.top + r.bottom) / 2 : (r.left + r.right) / 2;
     return true;
 }
 
