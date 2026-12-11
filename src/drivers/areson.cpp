@@ -12,10 +12,11 @@
 //  * https://github.com/Doomguy-BFG9000/redragon-m913-battery-tray (M913 battery reader)
 //  * own capture of the official Redragon software against an M915RGB-WL on the 25A7:FA07
 //    receiver, which is what pinned down the two collections and the reply layout above.
-// Only the FA07/FA08/FA99 product ids are handled: the FA7B/FA7C family reports the level on a
+// Only the FA07/FA08/FA09/FA99 product ids are handled: the FA7B/FA7C family reports the level on a
 // different scale, and reporting it here would show a wrong percentage. FA99 is the Xtrfy M4 RGB
-// Wireless (device request #2448, untested): its dump lists the same two collections, if1 FF02:0002
-// with a 17-byte feature report and if1 FF01:0000 with 17-byte input reports.
+// Wireless (device request #2448, untested), FA09 covers the Redragon Sniper Pro and M801P-RGB
+// (device requests #3740, #2230, #4319, untested): their dumps list the same two collections,
+// if1 FF02:0002 with a 17-byte feature report and if1 FF01:0000 with 17-byte input reports.
 #include "drivers.h"
 
 namespace {
@@ -95,8 +96,8 @@ bool Probe(PollContext& ctx, const HidColl& cmdColl, const HidColl& replyColl, U
 
 void PollAreson(PollContext& ctx) {
     for (auto [vid, pid] : ctx.Products(0x25A7)) {
-        // FA4A: the same two collections as FA07 / FA08; its level is not confirmed yet.
-        if (pid != 0xFA07 && pid != 0xFA08 && pid != 0xFA99 && pid != 0xFA4A) continue;  // FA7B/FA7C: another scale
+        // FA4A and FA09: the same two collections as FA07 / FA08; their level is not confirmed yet.
+        if (pid != 0xFA07 && pid != 0xFA08 && pid != 0xFA09 && pid != 0xFA99 && pid != 0xFA4A) continue;  // FA7B/FA7C: another scale
         bool done = false;
         for (const HidColl* c : ctx.Find(vid, pid, [](const HidColl& c) {
                  return c.iface == 1 && c.page() == 0xFF02 && c.usage() == 0x0002 && c.featLen() >= 17;
