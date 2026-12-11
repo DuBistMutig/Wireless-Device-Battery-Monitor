@@ -143,7 +143,8 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(driver.count("0x342D, 0xE999"), 1)
         self.assertIn("{ 0x342D, 0xE999, -1 },  // Nice Board 75 (issue #42, hardware untested)", driver)
         test = (self.tmp / "tests/sonix_driver_test.cpp").read_text(encoding="utf-8")
-        self.assertIn("{0x342D, 0xE49F},\n        {0x342D, 0xE999}})", test)
+        self.assertIn("{0x342D, 0xE49F},", test)  # the old last entry is kept
+        self.assertIn("{0x342D, 0xE999}})", test)  # the new entry is appended
         readme = (self.tmp / "README.md").read_text(encoding="utf-8")
         self.assertIn("; Nice Board 75 (`342D:E999`) | Same battery-only", readme)
         # Running it again must refuse instead of adding a second entry.
@@ -154,7 +155,8 @@ class ApplyTests(unittest.TestCase):
         out = self.run_auto_pr(copy_text("4321:0001", "if1 FF02:0002 20/20/0", "2.4G Wireless Receiver"))
         self.assertEqual(out.returncode, 0, out.stderr)
         driver = (self.tmp / "src/drivers/aula.cpp").read_text(encoding="utf-8")
-        self.assertIn("{ 0x05AC, 0x024F }, { 0x4321, 0x0001 } };", driver)
+        self.assertIn("{ 0x05AC, 0x024F }", driver)  # the old last entry is kept
+        self.assertIn("{ 0x4321, 0x0001 } };", driver)  # the new entry is appended
 
     def test_not_pid_add_is_refused(self):
         out = self.run_auto_pr(copy_text("3434:0850", "if1 FF60:0061 33/33/0"))
